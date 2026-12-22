@@ -6,4 +6,4 @@ tmp/
 *.tmp
 *.tsbuildinfo
 *.log
-
+*.env
