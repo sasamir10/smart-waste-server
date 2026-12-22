@@ -16,6 +16,8 @@ The platform lets Customers request waste collection, Admins manage the platform
 | 6 | [06-workflow-and-status.md](06-workflow-and-status.md) | Canonical lifecycle, payment attempts and notifications |
 | 7 | [07-documentation-consolidation.md](07-documentation-consolidation.md) | Consistency notes and decisions awaiting approval |
 | 8 | [08-final-architecture-review.md](08-final-architecture-review.md) | Final checklist, risks and readiness decision |
+| 9 | [09-implementation-decisions.md](09-implementation-decisions.md) | Phase 3 business recommendations and open decisions |
+| 10 | [10-phase-3-execution-plan.md](10-phase-3-execution-plan.md) | Phase 3 six-prompt roadmap and acceptance conditions |
 
 ## Confirmed stack
 
