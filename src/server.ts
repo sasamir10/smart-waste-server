@@ -1,14 +1,41 @@
 import { app } from "./app.js";
+import { initializeAuth } from "./auth/auth.js";
+import {
+  connectAuthDatabase,
+  disconnectAuthDatabase,
+} from "./auth/database.js";
+import { assertIdentityIndex } from "./auth/profile-index.js";
 import { env } from "./config/env.js";
 import { connectDatabase, disconnectDatabase } from "./database/mongodb.js";
 
 async function startServer() {
   try {
     await connectDatabase(env.MONGODB_URI);
+    await connectAuthDatabase(env.MONGODB_URI);
+    await assertIdentityIndex();
+    initializeAuth();
   } catch (error) {
     console.error(
-      error instanceof Error ? error.message : "MongoDB connection failed.",
+      error instanceof Error ? error.message : "Server initialization failed.",
     );
+    try {
+      await disconnectAuthDatabase();
+    } catch (cleanupError) {
+      console.error(
+        cleanupError instanceof Error
+          ? cleanupError.message
+          : "Better Auth database cleanup failed.",
+      );
+    }
+    try {
+      await disconnectDatabase();
+    } catch (cleanupError) {
+      console.error(
+        cleanupError instanceof Error
+          ? cleanupError.message
+          : "Mongoose cleanup failed.",
+      );
+    }
     process.exitCode = 1;
     return;
   }
@@ -31,9 +58,21 @@ async function startServer() {
       process.exitCode = 1;
     } finally {
       try {
+        await disconnectAuthDatabase();
+      } catch (error) {
+        console.error(
+          error instanceof Error
+            ? error.message
+            : "Better Auth database shutdown failed.",
+        );
+        process.exitCode = 1;
+      }
+      try {
         await disconnectDatabase();
-      } catch {
-        console.error("MongoDB shutdown failed.");
+      } catch (error) {
+        console.error(
+          error instanceof Error ? error.message : "Mongoose shutdown failed.",
+        );
         process.exitCode = 1;
       }
     }

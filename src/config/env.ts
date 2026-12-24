@@ -1,15 +1,40 @@
 import "dotenv/config";
 import { z } from "zod";
 
-const serverEnvironmentSchema = z.object({
-  PORT: z.coerce.number().int().min(1).max(65535).default(5000),
-  NODE_ENV: z
-    .enum(["development", "test", "production"])
-    .default("development"),
-  CLIENT_ORIGIN: z.url().default("http://localhost:3000"),
-  MONGODB_URI: z.string().regex(/^mongodb(?:\+srv)?:\/\/.+/, {
-    message: "MONGODB_URI must be a MongoDB connection URI.",
-  }),
-});
+const serverEnvironmentSchema = z
+  .object({
+    PORT: z.coerce.number().int().min(1).max(65535).default(5000),
+    NODE_ENV: z
+      .enum(["development", "test", "production"])
+      .default("development"),
+    CLIENT_ORIGIN: z.url().default("http://localhost:3000"),
+    BETTER_AUTH_URL: z.url().optional(),
+    BETTER_AUTH_SECRET: z.string().min(32).optional(),
+    GOOGLE_CLIENT_ID: z.string().min(1).optional(),
+    GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
+    MONGODB_URI: z.string().regex(/^mongodb(?:\+srv)?:\/\/.+/, {
+      message: "MONGODB_URI must be a MongoDB connection URI.",
+    }),
+  })
+  .refine(
+    (value) =>
+      (value.GOOGLE_CLIENT_ID === undefined) ===
+      (value.GOOGLE_CLIENT_SECRET === undefined),
+    {
+      message: "Google OAuth client ID and secret must be configured together.",
+      path: ["GOOGLE_CLIENT_ID"],
+    },
+  )
+  .refine(
+    (value) =>
+      value.NODE_ENV !== "production" ||
+      (value.BETTER_AUTH_URL?.startsWith("https://") &&
+        value.CLIENT_ORIGIN.startsWith("https://")),
+    {
+      message:
+        "Authentication and client origins must use HTTPS in production.",
+      path: ["BETTER_AUTH_URL"],
+    },
+  );
 
 export const env = serverEnvironmentSchema.parse(process.env);

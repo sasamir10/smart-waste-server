@@ -13,6 +13,7 @@ import {
   type WorkflowChange,
   type WorkflowSnapshot,
 } from "./request-workflow.js";
+import { BusinessError } from "../errors/business-error.js";
 
 // Internal business operations only. The identifiers select business records.
 // These functions are not HTTP handlers and do not establish an acting identity.
@@ -67,14 +68,34 @@ async function applyChange(
   id: unknown,
   version: number,
   plan: (request: WorkflowSnapshot, now: Date) => WorkflowChange,
+  actor:
+    { customerId: string } | { operatorId: string } | undefined = undefined,
 ) {
   const request = await readRequest(id);
   if (request.__v !== version) return requestConflict();
+  if (
+    (actor &&
+      "customerId" in actor &&
+      String(request.customerId) !== actor.customerId) ||
+    (actor &&
+      "operatorId" in actor &&
+      String(request.operatorId) !== actor.operatorId)
+  ) {
+    throw new BusinessError(404, "NOT_FOUND", "Request was not found.");
+  }
   return saveRequestChange(request, plan(request, new Date()));
 }
 
 export function cancelCustomerRequest(id: unknown, version: number) {
   return applyChange(id, version, planCancellation);
+}
+
+export function cancelOwnedCustomerRequest(
+  id: unknown,
+  version: number,
+  customerId: string,
+) {
+  return applyChange(id, version, planCancellation, { customerId });
 }
 
 export function scheduleRequest(id: unknown, version: number, input: unknown) {
@@ -83,8 +104,36 @@ export function scheduleRequest(id: unknown, version: number, input: unknown) {
   );
 }
 
+export function scheduleAssignedRequest(
+  id: unknown,
+  version: number,
+  operatorId: string,
+  input: unknown,
+) {
+  return applyChange(
+    id,
+    version,
+    (request, now) => planSchedule(request, input, now),
+    { operatorId },
+  );
+}
+
 export function recordCollection(id: unknown, version: number, input: unknown) {
   return applyChange(id, version, (request, now) =>
     planCollection(request, input, now),
+  );
+}
+
+export function recordAssignedCollection(
+  id: unknown,
+  version: number,
+  operatorId: string,
+  input: unknown,
+) {
+  return applyChange(
+    id,
+    version,
+    (request, now) => planCollection(request, input, now),
+    { operatorId },
   );
 }

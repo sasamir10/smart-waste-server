@@ -1,0 +1,75 @@
+import { mongodbAdapter } from "@better-auth/mongo-adapter";
+import { betterAuth } from "better-auth";
+import { jwt } from "better-auth/plugins";
+import { env } from "../config/env.js";
+import { getAuthDatabase } from "./database.js";
+
+function createAuth() {
+  if (!env.BETTER_AUTH_SECRET || !env.BETTER_AUTH_URL) {
+    throw new Error(
+      "BETTER_AUTH_SECRET and BETTER_AUTH_URL must be configured before authentication can start.",
+    );
+  }
+
+  const authUrl = new URL(env.BETTER_AUTH_URL);
+  if (authUrl.pathname !== "/" || authUrl.search || authUrl.hash) {
+    throw new Error("BETTER_AUTH_URL must contain only the server origin.");
+  }
+
+  const { client, database } = getAuthDatabase();
+
+  return betterAuth({
+    baseURL: authUrl.origin,
+    secret: env.BETTER_AUTH_SECRET,
+    database: mongodbAdapter(database, { client }),
+    trustedOrigins: [new URL(env.CLIENT_ORIGIN).origin],
+    emailAndPassword: { enabled: true },
+    ...(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
+      ? {
+          socialProviders: {
+            google: {
+              clientId: env.GOOGLE_CLIENT_ID,
+              clientSecret: env.GOOGLE_CLIENT_SECRET,
+            },
+          },
+        }
+      : {}),
+    plugins: [
+      jwt({
+        jwks: {
+          keyPairConfig: { alg: "EdDSA", crv: "Ed25519" },
+        },
+        jwt: {
+          issuer: authUrl.origin,
+          audience: authUrl.origin,
+          // The API JWT is separate from the revocable session cookie.
+          expirationTime: "5 minutes",
+        },
+      }),
+    ],
+    rateLimit: {
+      enabled: env.NODE_ENV !== "test",
+      window: 60,
+      max: 30,
+      customRules: {
+        "/sign-in/email": { window: 60, max: 5 },
+        "/sign-up/email": { window: 3600, max: 10 },
+      },
+    },
+    advanced: {
+      useSecureCookies: env.NODE_ENV === "production",
+    },
+  });
+}
+
+type AuthInstance = ReturnType<typeof createAuth>;
+let authInstance: AuthInstance | undefined;
+
+export function getAuth(): AuthInstance {
+  authInstance ??= createAuth();
+  return authInstance;
+}
+
+export function initializeAuth() {
+  getAuth();
+}
