@@ -7,6 +7,7 @@ import {
   cancelCustomerRequest,
   listCustomerRequests,
   listOperatorRequests,
+  recordAssignedCollection,
   scheduleAssignedRequest,
   recordCollection,
   scheduleRequest,
@@ -15,12 +16,12 @@ import {
 const id = () => new mongoose.Types.ObjectId();
 const decimal = (value) => mongoose.Types.Decimal128.fromString(value);
 
-function snapshot(status) {
+function snapshot(status, operatorId = id()) {
   return {
     _id: id(),
     __v: 3,
     customerId: id(),
-    operatorId: id(),
+    operatorId,
     requestStatus: status,
     paymentStatus: "UNPAID",
     currency: "BDT",
@@ -113,10 +114,15 @@ test("list queries select the requested business records", async (t) => {
   assert.equal(filters[0].customerId, customerId);
   assert.equal(filters[1].operatorId, operatorId);
   assert.equal(filters[1].requestStatus, "SCHEDULED");
+  assert.throws(
+    () => listOperatorRequests(operatorId, { operatorId: String(id()) }),
+  );
 });
 
 test("customer and operator mutations enforce resource ownership", async (t) => {
-  const current = snapshot("APPROVED");
+  const operatorA = id();
+  const operatorB = id();
+  const current = snapshot("APPROVED", operatorA);
   t.mock.method(CollectionRequestModel, "findById", () => ({
     session() {
       return this;
@@ -126,7 +132,7 @@ test("customer and operator mutations enforce resource ownership", async (t) => 
   const update = t.mock.method(
     CollectionRequestModel,
     "findOneAndUpdate",
-    async () => ({ lean: async () => current }),
+    () => ({ lean: async () => current }),
   );
 
   await assert.rejects(
@@ -140,5 +146,76 @@ test("customer and operator mutations enforce resource ownership", async (t) => 
     }),
     (error) => error.code === "NOT_FOUND",
   );
+  await assert.rejects(
+    recordAssignedCollection(String(current._id), current.__v, String(operatorB), {
+      categories: [
+        {
+          categoryId: String(current.categories[0].categoryId),
+          actualKg: "1.250",
+        },
+      ],
+      collectionDate: new Date().toISOString(),
+    }),
+    (error) => error.code === "NOT_FOUND",
+  );
   assert.equal(update.mock.callCount(), 0);
+
+  await scheduleAssignedRequest(
+    String(current._id),
+    current.__v,
+    String(operatorA),
+    { date: "2026-12-30", slot: "MORNING" },
+  );
+  assert.equal(update.mock.calls[0].arguments[0].operatorId, operatorA);
+
+  current.operatorId = null;
+  await assert.rejects(
+    scheduleAssignedRequest(
+      String(current._id),
+      current.__v,
+      String(operatorA),
+      { date: "2026-12-30", slot: "MORNING" },
+    ),
+    (error) => error.code === "NOT_FOUND",
+  );
+});
+
+test("a reassignment between read and write prevents the former operator mutation", async (t) => {
+  const operatorA = id();
+  const current = snapshot("SCHEDULED", operatorA);
+  t.mock.method(CollectionRequestModel, "findById", () => ({
+    session() {
+      return this;
+    },
+    lean: async () => current,
+  }));
+  const update = t.mock.method(
+    CollectionRequestModel,
+    "findOneAndUpdate",
+    (filter) => {
+      assert.equal(filter._id, current._id);
+      assert.equal(filter.operatorId, operatorA);
+      assert.equal(filter.__v, current.__v);
+      return { lean: async () => null };
+    },
+  );
+
+  await assert.rejects(
+    recordAssignedCollection(
+      String(current._id),
+      current.__v,
+      String(operatorA),
+      {
+        categories: [
+          {
+            categoryId: String(current.categories[0].categoryId),
+            actualKg: "1.250",
+          },
+        ],
+        collectionDate: new Date().toISOString(),
+      },
+    ),
+    (error) => error.code === "REQUEST_CHANGED",
+  );
+  assert.equal(update.mock.callCount(), 1);
 });

@@ -65,6 +65,31 @@ function unauthorized(): BusinessError {
   );
 }
 
+export async function resolveProfileForIdentity(
+  identityId: string,
+): Promise<AuthenticatedProfile | null> {
+  const profile = await UserProfileModel.findOne({ identityId })
+    .select("_id role phone isActive")
+    .lean();
+
+  if (profile && !profile.isActive) {
+    throw new BusinessError(
+      403,
+      "ACCOUNT_INACTIVE",
+      "This account is inactive.",
+    );
+  }
+
+  return profile
+    ? {
+        id: String(profile._id),
+        role: profile.role,
+        phone: profile.phone,
+        isActive: profile.isActive,
+      }
+    : null;
+}
+
 export async function authenticateIdentity(
   request: Request,
   _response: Response,
@@ -108,29 +133,13 @@ export async function authenticateIdentity(
     return;
   }
 
-  const profile = await UserProfileModel.findOne({ identityId })
-    .select("_id role phone isActive")
-    .lean();
-
-  if (profile && !profile.isActive) {
-    next(
-      new BusinessError(403, "ACCOUNT_INACTIVE", "This account is inactive."),
-    );
-    return;
-  }
+  const profile = await resolveProfileForIdentity(identityId);
 
   request.identity = {
     identityId,
     name,
     email,
-    profile: profile
-      ? {
-          id: String(profile._id),
-          role: profile.role,
-          phone: profile.phone,
-          isActive: profile.isActive,
-        }
-      : null,
+    profile,
   };
   next();
 }

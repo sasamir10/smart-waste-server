@@ -75,3 +75,22 @@ test("collection notes have a bounded length", () => {
     false,
   );
 });
+
+test("operator collection input cannot set fees, prices, or payment status", () => {
+  const input = {
+    categories: [
+      { categoryId: String(new mongoose.Types.ObjectId()), actualKg: "1.000" },
+    ],
+    collectionDate: "2026-12-24T10:00:00+06:00",
+  };
+  for (const unauthorizedFields of [
+    { finalFee: "0.01" },
+    { paymentStatus: "PAID" },
+    { categories: [{ ...input.categories[0], unitPricePerKg: "0.01" }] },
+  ]) {
+    assert.equal(
+      collectionInput.safeParse({ ...input, ...unauthorizedFields }).success,
+      false,
+    );
+  }
+});
