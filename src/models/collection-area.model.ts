@@ -20,6 +20,10 @@ const schema = new Schema<CollectionArea>(
   modelOptions("collectionAreas"),
 );
 schema.index({ isActive: 1, cityOrDistrict: 1, name: 1 });
+schema.index(
+  { cityOrDistrict: 1, name: 1 },
+  { unique: true, collation: { locale: "en", strength: 2 } },
+);
 
 export const CollectionAreaModel =
   (models.CollectionArea as Model<CollectionArea> | undefined) ??

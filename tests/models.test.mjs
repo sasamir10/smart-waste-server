@@ -294,11 +294,11 @@ test("collections and indexes match the model contract", () => {
       "userProfiles",
       [[{ identityId: 1 }, true], [{ role: 1, isActive: 1 }]],
     ],
-    [WasteCategoryModel, "wasteCategories", [[{ isActive: 1, name: 1 }]]],
+    [WasteCategoryModel, "wasteCategories", [[{ isActive: 1, name: 1 }], [{ name: 1 }, true]]],
     [
       CollectionAreaModel,
       "collectionAreas",
-      [[{ isActive: 1, cityOrDistrict: 1, name: 1 }]],
+      [[{ isActive: 1, cityOrDistrict: 1, name: 1 }], [{ cityOrDistrict: 1, name: 1 }, true]],
     ],
     [
       CollectionRequestModel,
@@ -349,6 +349,10 @@ test("collections and indexes match the model contract", () => {
       );
       assert.ok(entry, `Missing index ${collection} ${JSON.stringify(keys)}`);
     }
+  }
+  for (const Model of [WasteCategoryModel, CollectionAreaModel]) {
+    const unique = Model.schema.indexes().find(([, options]) => options.unique);
+    assert.equal(unique[1].collation.strength, 2);
   }
 });
 

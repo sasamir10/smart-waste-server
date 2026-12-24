@@ -61,3 +61,21 @@ export const requestListQuery = z
     order: z.enum(["asc", "desc"]).default("desc"),
   })
   .strict();
+
+export const adminRequestListQuery = requestListQuery
+  .extend({
+    areaId: objectIdInput.optional(),
+    operatorId: objectIdInput.optional(),
+    createdFrom: z.iso.datetime({ offset: true }).optional(),
+    createdTo: z.iso.datetime({ offset: true }).optional(),
+  })
+  .refine(
+    (query) =>
+      !query.createdFrom ||
+      !query.createdTo ||
+      Date.parse(query.createdFrom) <= Date.parse(query.createdTo),
+    {
+      path: ["createdTo"],
+      message: "End date must follow the start date",
+    },
+  );

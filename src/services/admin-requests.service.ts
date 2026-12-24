@@ -4,7 +4,7 @@ import { CollectionRequestModel, UserProfileModel } from "../models/index.js";
 import { parseInput } from "../validators/master-data.js";
 import {
   assignmentInput,
-  requestListQuery,
+  adminRequestListQuery,
 } from "../validators/request-workflow.js";
 import { withBusinessTransaction } from "./business-transaction.js";
 import {
@@ -23,11 +23,21 @@ import {
 export const getAdminRequest = readRequest;
 
 export async function listAdminRequests(raw: unknown) {
-  const query = parseInput(requestListQuery, raw);
+  const query = parseInput(adminRequestListQuery, raw);
   const search = query.q
     ? new RegExp(query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
     : undefined;
   const filter = {
+    ...(query.areaId ? { areaId: query.areaId } : {}),
+    ...(query.operatorId ? { operatorId: query.operatorId } : {}),
+    ...(query.createdFrom || query.createdTo
+      ? {
+          createdAt: {
+            ...(query.createdFrom ? { $gte: new Date(query.createdFrom) } : {}),
+            ...(query.createdTo ? { $lte: new Date(query.createdTo) } : {}),
+          },
+        }
+      : {}),
     ...(query.requestStatus ? { requestStatus: query.requestStatus } : {}),
     ...(query.paymentStatus ? { paymentStatus: query.paymentStatus } : {}),
     ...(search

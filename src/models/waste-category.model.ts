@@ -36,6 +36,10 @@ const schema = new Schema<WasteCategory>(
   modelOptions("wasteCategories"),
 );
 schema.index({ isActive: 1, name: 1 });
+schema.index(
+  { name: 1 },
+  { unique: true, collation: { locale: "en", strength: 2 } },
+);
 
 export const WasteCategoryModel =
   (models.WasteCategory as Model<WasteCategory> | undefined) ??

@@ -183,12 +183,32 @@ export async function getActiveCategory(input: unknown) {
 }
 
 // These business operations are not mounted as HTTP routes.
+async function saveNamedRecord<T>(save: Promise<T>): Promise<T> {
+  try {
+    return await save;
+  } catch (error) {
+    if (
+      error instanceof mongoose.mongo.MongoServerError &&
+      error.code === 11000
+    ) {
+      throw new BusinessError(
+        409,
+        "DUPLICATE_NAME",
+        "A record with this name already exists.",
+      );
+    }
+    throw error;
+  }
+}
+
 export async function createCategory(input: unknown) {
   const data = parseInput(categoryInput, input);
-  return new WasteCategoryModel({
-    ...data,
-    pricePerKg: mongoose.Types.Decimal128.fromString(data.pricePerKg),
-  }).save();
+  return saveNamedRecord(
+    new WasteCategoryModel({
+      ...data,
+      pricePerKg: mongoose.Types.Decimal128.fromString(data.pricePerKg),
+    }).save(),
+  );
 }
 
 export async function updateCategory(inputId: unknown, input: unknown) {
@@ -200,11 +220,13 @@ export async function updateCategory(inputId: unknown, input: unknown) {
   category.set(rest);
   if (pricePerKg !== undefined)
     category.pricePerKg = mongoose.Types.Decimal128.fromString(pricePerKg);
-  return category.save();
+  return saveNamedRecord(category.save());
 }
 
 export async function createArea(input: unknown) {
-  return new CollectionAreaModel(parseInput(areaInput, input)).save();
+  return saveNamedRecord(
+    new CollectionAreaModel(parseInput(areaInput, input)).save(),
+  );
 }
 
 export async function updateArea(inputId: unknown, input: unknown) {
@@ -213,7 +235,7 @@ export async function updateArea(inputId: unknown, input: unknown) {
   const area = await CollectionAreaModel.findById(id);
   if (!area) return missing("Area");
   area.set(data);
-  return area.save();
+  return saveNamedRecord(area.save());
 }
 
 export async function createCenter(input: unknown) {

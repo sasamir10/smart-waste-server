@@ -1,4 +1,11 @@
 import { Router } from "express";
+import { z } from "zod";
+import { parseInput } from "../validators/master-data.js";
+import {
+  getAdminOverview,
+  getOperatorDirectoryEntry,
+  listOperatorDirectory,
+} from "../services/admin-overview.service.js";
 import {
   authenticateIdentity,
   requireRole,
@@ -32,6 +39,28 @@ import { toApiValue, getExpectedVersion } from "./route-utils.js";
 export const adminRouter = Router();
 
 adminRouter.use(authenticateIdentity, requireRole("ADMIN"));
+
+adminRouter.get("/overview", async (_request, response) => {
+  response.json({ data: toApiValue(await getAdminOverview()) });
+});
+adminRouter.get("/operators", async (request, response) => {
+  response.json(await listOperatorDirectory(request.query));
+});
+adminRouter.get("/operators/:id", async (request, response) => {
+  response.json({ data: await getOperatorDirectoryEntry(request.params.id) });
+});
+
+// JSON versions allow browser clients to use the existing JSON request convention.
+function actionInput(request: import("express").Request) {
+  if (request.get("if-match")) {
+    return { version: getExpectedVersion(request), body: request.body };
+  }
+  const { version, ...body } = parseInput(
+    z.object({ version: z.number().int().nonnegative() }).passthrough(),
+    request.body,
+  );
+  return { version, body };
+}
 
 adminRouter.get("/categories", async (request, response) => {
   response.json(toApiValue(await listCategories(request.query)));
@@ -100,33 +129,22 @@ adminRouter.get("/requests/:id", async (request, response) => {
   response.json({ data: toApiValue(resource) });
 });
 adminRouter.post("/requests/:id/approve", async (request, response) => {
-  const result = await approveRequest(
-    request.params.id,
-    getExpectedVersion(request),
-    request.body,
-  );
+  const { version, body } = actionInput(request);
+  const result = await approveRequest(request.params.id, version, body);
   response.json({ data: toApiValue(result) });
 });
 adminRouter.post("/requests/:id/reassign", async (request, response) => {
-  const result = await reassignRequest(
-    request.params.id,
-    getExpectedVersion(request),
-    request.body,
-  );
+  const { version, body } = actionInput(request);
+  const result = await reassignRequest(request.params.id, version, body);
   response.json({ data: toApiValue(result) });
 });
 adminRouter.post("/requests/:id/reject", async (request, response) => {
-  const result = await rejectRequest(
-    request.params.id,
-    getExpectedVersion(request),
-    request.body,
-  );
+  const { version, body } = actionInput(request);
+  const result = await rejectRequest(request.params.id, version, body);
   response.json({ data: toApiValue(result) });
 });
 adminRouter.post("/requests/:id/cancel", async (request, response) => {
-  const result = await cancelRequest(
-    request.params.id,
-    getExpectedVersion(request),
-  );
+  const { version } = actionInput(request);
+  const result = await cancelRequest(request.params.id, version);
   response.json({ data: toApiValue(result) });
 });
