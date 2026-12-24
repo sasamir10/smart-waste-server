@@ -42,18 +42,58 @@ type AreaSource = Pick<CollectionArea, "isActive"> & { _id: Types.ObjectId };
 export function calculateEstimatedFee(
   items: { estimatedKg: Types.Decimal128; unitPricePerKg: Types.Decimal128 }[],
 ): Types.Decimal128 {
+  return calculateTotalFee(
+    items.map(({ estimatedKg, unitPricePerKg }) => ({
+      kg: estimatedKg,
+      unitPricePerKg,
+    })),
+    false,
+  );
+}
+
+export function calculateCollectedFee(
+  items: { actualKg: Types.Decimal128; unitPricePerKg: Types.Decimal128 }[],
+): Types.Decimal128 {
+  return calculateTotalFee(
+    items.map(({ actualKg, unitPricePerKg }) => ({
+      kg: actualKg,
+      unitPricePerKg,
+    })),
+    true,
+  );
+}
+
+function calculateTotalFee(
+  items: { kg: Types.Decimal128; unitPricePerKg: Types.Decimal128 }[],
+  allowZero: boolean,
+): Types.Decimal128 {
   let total = 0n;
+  let totalGrams = 0n;
   for (const item of items) {
-    const grams = toScaledInteger(item.estimatedKg, 3);
+    const grams = toScaledInteger(item.kg, 3);
     const paisa = toScaledInteger(item.unitPricePerKg, 2);
-    if (grams === null || grams <= 0n || paisa === null || paisa < 0n) {
+    if (
+      grams === null ||
+      grams < 0n ||
+      (!allowZero && grams === 0n) ||
+      paisa === null ||
+      paisa < 0n
+    ) {
       throw new BusinessError(
         422,
         "INVALID_QUANTITY",
         "Invalid weight or unit price.",
       );
     }
+    totalGrams += grams;
     total += grams * paisa;
+  }
+  if (allowZero && totalGrams === 0n) {
+    throw new BusinessError(
+      422,
+      "INVALID_QUANTITY",
+      "Total collected weight must be positive.",
+    );
   }
   // ROUND_HALF_UP applies once to the total, in paisa.
   const rounded = (total + 500n) / 1000n;
@@ -67,7 +107,7 @@ export function calculateEstimatedFee(
     throw new BusinessError(
       422,
       "AMOUNT_OUT_OF_RANGE",
-      "The estimated fee exceeds the supported amount.",
+      "The fee exceeds the supported amount.",
     );
   }
 }

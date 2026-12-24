@@ -129,3 +129,11 @@ For each category, recyclable kg plus non-recyclable kg must equal the actual co
 | Recycling completed | Customer | PDF p. 21 |
 
 Store notifications with their recipient and related request. The interface fetches the feed through the normal API. Real-time delivery is outside scope. Whether reassignment sends additional notifications is open.
+
+## 7. Steps 7 and 8 business implementation
+
+The internal Admin service uses version and state checks for changes. Approval starts at REQUESTED. Rejection is currently limited to REQUESTED. Cancellation covers REQUESTED, APPROVED and SCHEDULED. Reassignment covers APPROVED and SCHEDULED and retains an existing schedule pending an owner decision.
+
+The scheduling planner moves APPROVED to SCHEDULED. The collection planner requires SCHEDULED, validates every selected category and a positive total weight, and records COLLECTED and AWAITING_PAYMENT history entries together. Individual zero weights are accepted. The final fee uses the saved unit prices and total-level ROUND_HALF_UP. Operator persistence remains deferred until the acting user and assignment can be resolved by the future integration.
+
+The client provides a local pickup draft and public catalog views. Protected operations and live workspace records remain unavailable. No payment, recycling or notification workflow is implemented in this step.

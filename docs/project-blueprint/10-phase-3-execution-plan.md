@@ -103,3 +103,7 @@ The confirmed stack remains unchanged. No new repository, paid AI fallback or ad
 The blueprint's request and payment statuses remain separate. A request completes after payment and processing of every selected category. Actual collected weight and saved unit prices determine the final fee.
 
 Treat proposed choices as unapproved until the Project Owner records a decision. Update the relevant canonical blueprint document after approval and keep the two repositories consistent. Do not treat a plan or an untested integration as a completed implementation.
+
+### Steps 7 and 8 status
+
+The internal Admin request operations and workflow planners are implemented and tested with mocked persistence. Public category views and local pickup draft review are integrated. Protected HTTP operations, Operator persistence and live workspace data remain deferred. Live MongoDB transactions and full protected workflows are unverified. The payment, recycling, notification and assistant integrations remain outside this implementation.

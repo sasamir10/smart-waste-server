@@ -148,3 +148,9 @@ No token format, provider endpoint, plugin, credential value or security procedu
 | Submission repository links | Project Owner | Final submission |
 
 The six-prompt sequence and acceptance conditions are in [10-phase-3-execution-plan.md](10-phase-3-execution-plan.md). Existing Phase 1 documents retain their historical decisions.
+
+### Steps 7 and 8 implementation assumptions
+
+Rejection currently applies to REQUESTED. Reassignment in SCHEDULED retains the existing schedule. Confirm whether reassignment should require a new schedule and whether rejection should be available after approval. Individual actual weights may be zero when the total is positive. These choices remain subject to owner review.
+
+The client can review a local pickup draft. Protected operations and live workspace data remain deferred. Live MongoDB transaction behavior has not been verified for the new workflow.
