@@ -1,5 +1,7 @@
 import mongoose from "mongoose";
 import { Router } from "express";
+import { z } from "zod";
+import { parseInput } from "../validators/master-data.js";
 import {
   authenticateIdentity,
   requireRole,
@@ -93,7 +95,9 @@ customerRouter.post("/requests/:id/cancel", async (request, response) => {
   }
   const result = await cancelOwnedCustomerRequest(
     getRequestId(request),
-    getExpectedVersion(request),
+    request.get("if-match")
+      ? getExpectedVersion(request)
+      : parseInput(z.object({ version: z.number().int().nonnegative() }).strict(), request.body).version,
     profileId,
   );
   response.json({ data: toApiValue(result) });
