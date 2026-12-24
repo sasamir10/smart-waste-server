@@ -134,6 +134,15 @@ Store notifications with their recipient and related request. The interface fetc
 
 The internal Admin service uses version and state checks for changes. Approval starts at REQUESTED. Rejection is currently limited to REQUESTED. Cancellation covers REQUESTED, APPROVED and SCHEDULED. Reassignment covers APPROVED and SCHEDULED and retains an existing schedule pending an owner decision.
 
-The scheduling planner moves APPROVED to SCHEDULED. The collection planner requires SCHEDULED, validates every selected category and a positive total weight, and records COLLECTED and AWAITING_PAYMENT history entries together. Individual zero weights are accepted. The final fee uses the saved unit prices and total-level ROUND_HALF_UP. Operator persistence remains deferred until the acting user and assignment can be resolved by the future integration.
+The scheduling planner moves APPROVED to SCHEDULED. The collection planner requires SCHEDULED, validates every selected category and a positive total weight, and records COLLECTED and AWAITING_PAYMENT history entries together. Individual zero weights are accepted. The final fee uses the saved unit prices and total-level ROUND_HALF_UP. Internal persistence is available. Protected integration remains deferred.
 
 The client provides a local pickup draft and public catalog views. Protected operations and live workspace records remain unavailable. No payment, recycling or notification workflow is implemented in this step.
+
+### Latest implementation status
+
+Scheduling, collection and cancellation now have internal persistence operations
+in `request-operations.service.ts`. They use the existing planners and compare
+the stored version, state and assignment when saving. Customer and Operator list
+queries select records by the supplied business identifier. These functions do
+not resolve an acting identity and have no HTTP routes. Protected integration
+and live database transaction verification remain pending.

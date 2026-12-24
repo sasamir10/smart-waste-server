@@ -222,8 +222,18 @@ Run `npm run build` followed by `node --test tests/models.test.mjs tests/busines
 
 The Admin request service provides internal list and detail queries and approval, assignment, rejection, reassignment and cancellation operations. Updates compare the stored version, status and assignment before writing. Assignment checks the selected profile in a transaction. These operations have no HTTP routes.
 
-Scheduling and collection have internal business planners. They validate the approved slot and date, require one actual weight per selected category, preserve estimates and saved prices, and calculate the BDT total. Operator persistence and protected HTTP operations remain deferred. The planners alone do not establish who may act on a request.
+Scheduling and collection have internal business planners. They validate the approved slot and date, require one actual weight per selected category, preserve estimates and saved prices, and calculate the BDT total. Internal persistence is available. Protected HTTP operations remain deferred. The planners alone do not establish who may act on a request.
 
 The client loads the public category list and details from the API. The pickup form supports local draft review and an informational estimate. Collection area selection, submission, request history and role workspaces await protected services. No protected operation is available through the public catalog.
 
 Run `npm run build` and `node --test tests/models.test.mjs tests/business.test.mjs tests/request-workflow.test.mjs` in the server. In the client, run `node --test tests/pickup-draft.test.mjs`. The workflow tests use isolated data and mocked persistence. Live transaction behavior remains unverified.
+
+### Latest business implementation
+
+Internal request operations now persist scheduling, collection and cancellation
+with version checks. Customer and Operator list queries select records by their
+business identifiers. Request detail is available through the internal
+`readRequest` function. No protected HTTP routes are mounted. These internal
+functions do not establish an acting identity. Public catalog routes remain
+unchanged. Run `node --test tests/*.test.mjs` after building the server for the
+complete isolated test suite.

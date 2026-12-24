@@ -1,7 +1,7 @@
-import mongoose, { type ClientSession } from "mongoose";
+import mongoose from "mongoose";
 import { BusinessError } from "../errors/business-error.js";
 import { CollectionRequestModel, UserProfileModel } from "../models/index.js";
-import { objectIdInput, parseInput } from "../validators/master-data.js";
+import { parseInput } from "../validators/master-data.js";
 import {
   assignmentInput,
   requestListQuery,
@@ -12,34 +12,15 @@ import {
   planCancellation,
   planReassignment,
   planRejection,
-  type WorkflowChange,
-  type WorkflowSnapshot,
 } from "./request-workflow.js";
+import {
+  readRequest,
+  requestConflict,
+  saveRequestChange,
+} from "./request-persistence.js";
 
 // Internal business operations. No HTTP routes are mounted for these functions.
-function missing(): never {
-  throw new BusinessError(404, "NOT_FOUND", "Request was not found.");
-}
-
-function conflict(): never {
-  throw new BusinessError(
-    409,
-    "REQUEST_CHANGED",
-    "The request changed. Reload it and try again.",
-  );
-}
-
-export async function getAdminRequest(
-  rawId: unknown,
-  session?: ClientSession,
-): Promise<WorkflowSnapshot> {
-  const id = parseInput(objectIdInput, rawId);
-  const request = await CollectionRequestModel.findById(id)
-    .session(session ?? null)
-    .lean();
-  if (!request) return missing();
-  return request as unknown as WorkflowSnapshot;
-}
+export const getAdminRequest = readRequest;
 
 export async function listAdminRequests(raw: unknown) {
   const query = parseInput(requestListQuery, raw);
@@ -74,32 +55,6 @@ export async function listAdminRequests(raw: unknown) {
   };
 }
 
-async function saveChange(
-  snapshot: WorkflowSnapshot,
-  change: WorkflowChange,
-  session?: ClientSession,
-) {
-  if (!Number.isInteger(snapshot.__v)) return conflict();
-  const updated = await CollectionRequestModel.findOneAndUpdate(
-    {
-      _id: snapshot._id,
-      __v: snapshot.__v,
-      requestStatus: snapshot.requestStatus,
-      operatorId: snapshot.operatorId ?? null,
-    },
-    {
-      $set: change.set,
-      $inc: { __v: 1 },
-      ...(change.history.length
-        ? { $push: { statusHistory: { $each: change.history } } }
-        : {}),
-    },
-    { new: true, runValidators: true, ...(session ? { session } : {}) },
-  ).lean();
-  if (!updated) return conflict();
-  return updated;
-}
-
 async function assign(
   rawId: unknown,
   version: number,
@@ -109,7 +64,7 @@ async function assign(
   const { operatorId } = parseInput(assignmentInput, raw);
   return withBusinessTransaction(async (session) => {
     const request = await getAdminRequest(rawId, session);
-    if (request.__v !== version) return conflict();
+    if (request.__v !== version) return requestConflict();
     // Coordinate with changes to the candidate profile during assignment.
     const operator = await UserProfileModel.findOneAndUpdate(
       { _id: operatorId, role: "OPERATOR", isActive: true },
@@ -129,7 +84,7 @@ async function assign(
     const change = reassign
       ? planReassignment(request, raw, candidate)
       : planApproval(request, raw, candidate, new Date());
-    return saveChange(request, change, session);
+    return saveRequestChange(request, change, session);
   });
 }
 
@@ -147,12 +102,12 @@ export async function rejectRequest(
   input: unknown,
 ) {
   const request = await getAdminRequest(id);
-  if (request.__v !== version) return conflict();
-  return saveChange(request, planRejection(request, input, new Date()));
+  if (request.__v !== version) return requestConflict();
+  return saveRequestChange(request, planRejection(request, input, new Date()));
 }
 
 export async function cancelRequest(id: unknown, version: number) {
   const request = await getAdminRequest(id);
-  if (request.__v !== version) return conflict();
-  return saveChange(request, planCancellation(request, new Date()));
+  if (request.__v !== version) return requestConflict();
+  return saveRequestChange(request, planCancellation(request, new Date()));
 }

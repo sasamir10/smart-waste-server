@@ -106,4 +106,18 @@ Treat proposed choices as unapproved until the Project Owner records a decision.
 
 ### Steps 7 and 8 status
 
-The internal Admin request operations and workflow planners are implemented and tested with mocked persistence. Public category views and local pickup draft review are integrated. Protected HTTP operations, Operator persistence and live workspace data remain deferred. Live MongoDB transactions and full protected workflows are unverified. The payment, recycling, notification and assistant integrations remain outside this implementation.
+The internal Admin request operations and workflow planners are implemented and tested with mocked persistence. Public category views and local pickup draft review are integrated. Protected HTTP operations and live workspace data remain deferred. Live MongoDB transactions and full protected workflows are unverified. The payment, recycling, notification and assistant integrations remain outside this implementation.
+
+### Latest Steps 5–8 review
+
+Master-data business functions, request creation and internal Admin operations
+are preserved. Internal scheduling, collection and cancellation now persist
+versioned changes, and customer and operator list queries are available for
+business use. Protected HTTP operations and live role workspaces remain deferred
+with Steps 3–4. No payment, recycling or notification integration was added.
+
+Isolated tests cover the business operations with mocked persistence. The built
+server could not connect to MongoDB in this environment. Browser checks covered
+the public catalog error and retry display, pickup draft validation and the
+unavailable history screen. Steps 5–8 remain partially complete pending
+protected integration and live verification.

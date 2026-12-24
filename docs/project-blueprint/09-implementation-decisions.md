@@ -154,3 +154,11 @@ The six-prompt sequence and acceptance conditions are in [10-phase-3-execution-p
 Rejection currently applies to REQUESTED. Reassignment in SCHEDULED retains the existing schedule. Confirm whether reassignment should require a new schedule and whether rejection should be available after approval. Individual actual weights may be zero when the total is positive. These choices remain subject to owner review.
 
 The client can review a local pickup draft. Protected operations and live workspace data remain deferred. Live MongoDB transaction behavior has not been verified for the new workflow.
+
+### Latest verification
+
+Internal scheduling, collection and cancellation persistence uses the existing
+versioned request updates. No protected routes or identity integration were
+added. The built server could not connect to MongoDB in this environment, so
+live persistence and transactions remain unverified. Browser checks confirmed
+the catalog retry display, draft validation and unavailable request history.
