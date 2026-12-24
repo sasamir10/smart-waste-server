@@ -35,6 +35,11 @@ import {
   updateCenter,
 } from "../services/master-data.service.js";
 import { toApiValue, getExpectedVersion } from "./route-utils.js";
+import {
+  activateOperator,
+  deactivateOperator,
+  provisionOperator,
+} from "../services/admin-operators.service.js";
 
 export const adminRouter = Router();
 
@@ -48,6 +53,21 @@ adminRouter.get("/operators", async (request, response) => {
 });
 adminRouter.get("/operators/:id", async (request, response) => {
   response.json({ data: await getOperatorDirectoryEntry(request.params.id) });
+});
+adminRouter.post("/operators", async (request, response) => {
+  response.status(201).json({
+    data: await provisionOperator(request.body),
+  });
+});
+adminRouter.post("/operators/:id/activate", async (request, response) => {
+  response.json({
+    data: await activateOperator(request.params.id),
+  });
+});
+adminRouter.post("/operators/:id/deactivate", async (request, response) => {
+  response.json({
+    data: await deactivateOperator(request.params.id),
+  });
 });
 
 // JSON versions allow browser clients to use the existing JSON request convention.

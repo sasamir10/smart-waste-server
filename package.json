@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "test": "npm run build && node --test tests/*.test.mjs",
     "auth:ensure-profile-index": "tsx src/scripts/ensure-auth-profile-index.ts",
+    "operator:backfill-activity": "tsx src/scripts/backfill-operator-activity.ts",
     "auth:bootstrap-admin": "tsx src/scripts/bootstrap-admin.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

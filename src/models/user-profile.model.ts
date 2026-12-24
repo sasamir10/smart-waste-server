@@ -30,7 +30,7 @@ const schema = new Schema<UserProfile>(
       },
     },
     image: { type: imageReferenceSchema },
-    isActive: { type: Boolean, required: true },
+    isActive: { type: Boolean, required: true, default: true },
   },
   modelOptions("userProfiles"),
 );
