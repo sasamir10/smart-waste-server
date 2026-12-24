@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { z } from "zod";
+import { parseInput } from "../validators/master-data.js";
 import { BusinessError } from "../errors/business-error.js";
 import {
   authenticateIdentity,
@@ -40,6 +42,16 @@ operatorRouter.get("/requests/:id", async (request, response) => {
   response.json({ data: toApiValue(resource) });
 });
 
+function workflowInput(request: import("express").Request) {
+  if (request.get("if-match"))
+    return { version: getExpectedVersion(request), body: request.body };
+  const { version, ...body } = parseInput(
+    z.object({ version: z.number().int().nonnegative() }).passthrough(),
+    request.body,
+  );
+  return { version, body };
+}
+
 operatorRouter.post("/requests/:id/schedule", async (request, response) => {
   const profileId = getProfileId(request);
   const resource = await CollectionRequestModel.findOne({
@@ -51,11 +63,12 @@ operatorRouter.post("/requests/:id/schedule", async (request, response) => {
   if (!resource) {
     throw new BusinessError(404, "NOT_FOUND", "Request was not found.");
   }
+  const input = workflowInput(request);
   const result = await scheduleAssignedRequest(
     getRequestId(request),
-    getExpectedVersion(request),
+    input.version,
     profileId,
-    request.body,
+    input.body,
   );
   response.json({ data: toApiValue(result) });
 });
@@ -71,11 +84,12 @@ operatorRouter.post("/requests/:id/collection", async (request, response) => {
   if (!resource) {
     throw new BusinessError(404, "NOT_FOUND", "Request was not found.");
   }
+  const input = workflowInput(request);
   const result = await recordAssignedCollection(
     getRequestId(request),
-    getExpectedVersion(request),
+    input.version,
     profileId,
-    request.body,
+    input.body,
   );
   response.json({ data: toApiValue(result) });
 });

@@ -1,6 +1,9 @@
 import { CollectionRequestModel } from "../models/index.js";
 import { objectIdInput, parseInput } from "../validators/master-data.js";
-import { requestListQuery } from "../validators/request-workflow.js";
+import {
+  requestListQuery,
+  operatorListQuery,
+} from "../validators/request-workflow.js";
 import {
   readRequest,
   requestConflict,
@@ -14,12 +17,14 @@ import {
   type WorkflowSnapshot,
 } from "./request-workflow.js";
 import { BusinessError } from "../errors/business-error.js";
+import type { PickupSlot } from "../config/pickup-slots.js";
 
 // Internal business operations only. The identifiers select business records.
 // These functions are not HTTP handlers and do not establish an acting identity.
 async function listRequests(
   selection: { customerId: string } | { operatorId: string },
   raw: unknown,
+  operatorFilters?: { areaId?: string; scheduledDate?: string; slot?: PickupSlot },
 ) {
   const query = parseInput(requestListQuery, raw);
   const search = query.q
@@ -30,6 +35,15 @@ async function listRequests(
     ...(query.requestStatus ? { requestStatus: query.requestStatus } : {}),
     ...(query.paymentStatus ? { paymentStatus: query.paymentStatus } : {}),
     ...(search ? { requestNumber: search } : {}),
+    ...(operatorFilters?.areaId ? { areaId: operatorFilters.areaId } : {}),
+    ...(operatorFilters?.scheduledDate
+      ? {
+          "schedule.date": new Date(
+            operatorFilters.scheduledDate + "T00:00:00.000Z",
+          ),
+        }
+      : {}),
+    ...(operatorFilters?.slot ? { "schedule.slot": operatorFilters.slot } : {}),
   };
   const [data, total] = await Promise.all([
     CollectionRequestModel.find(filter)
@@ -58,9 +72,14 @@ export function listCustomerRequests(customerId: unknown, query: unknown) {
 }
 
 export function listOperatorRequests(operatorId: unknown, query: unknown) {
+  const { areaId, scheduledDate, slot, ...base } = parseInput(
+    operatorListQuery,
+    query,
+  );
   return listRequests(
     { operatorId: parseInput(objectIdInput, operatorId) },
-    query,
+    base,
+    { areaId, scheduledDate, slot },
   );
 }
 

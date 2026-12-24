@@ -40,7 +40,7 @@ export const collectionInput = z
       )
       .min(1),
     collectionDate: z.iso.datetime({ offset: true }),
-    collectionNotes: z.string().trim().min(1).optional(),
+    collectionNotes: z.string().trim().min(1).max(1000).optional(),
     proofImage: imageInput.optional(),
   })
   .strict();
@@ -61,6 +61,15 @@ export const requestListQuery = z
     order: z.enum(["asc", "desc"]).default("desc"),
   })
   .strict();
+
+export const operatorListQuery = requestListQuery.extend({
+  areaId: objectIdInput.optional(),
+  scheduledDate: z
+    .string()
+    .refine(isCalendarDate, "Use a valid calendar date")
+    .optional(),
+  slot: z.enum(PICKUP_SLOT_IDS).optional(),
+});
 
 export const adminRequestListQuery = requestListQuery
   .extend({
