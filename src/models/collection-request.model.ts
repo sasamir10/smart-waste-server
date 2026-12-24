@@ -1,9 +1,11 @@
 import mongoose, { type Model, type Types } from "mongoose";
+import { PICKUP_SLOT_IDS, type PickupSlot } from "../config/pickup-slots.js";
 import { decimalField } from "./decimal.js";
 import {
   imageReferenceSchema,
   modelOptions,
   PAYMENT_STATUSES,
+  PLATFORM_CURRENCY,
   reference,
   REQUEST_STATUSES,
   type ApplicationId,
@@ -42,10 +44,10 @@ export interface CollectionRequest extends Timestamps {
     address: string;
     cityOrArea: string;
     preferredDate: Date;
-    preferredSlot: string;
+    preferredSlot: PickupSlot;
     instructions?: string | null;
   };
-  schedule?: { date: Date; slot: string } | null;
+  schedule?: { date: Date; slot: PickupSlot } | null;
   categories: RequestCategory[];
   estimatedFee: Types.Decimal128;
   finalFee?: Types.Decimal128 | null;
@@ -72,7 +74,7 @@ const pickupSchema = new Schema(
     address: { type: String, trim: true, required: true },
     cityOrArea: { type: String, trim: true, required: true },
     preferredDate: { type: Date, required: true },
-    preferredSlot: { type: String, trim: true, required: true },
+    preferredSlot: { type: String, enum: [...PICKUP_SLOT_IDS], required: true },
     instructions: { type: String, trim: true },
   },
   { _id: false },
@@ -81,7 +83,7 @@ const pickupSchema = new Schema(
 const scheduleSchema = new Schema(
   {
     date: { type: Date, required: true },
-    slot: { type: String, trim: true, required: true },
+    slot: { type: String, enum: [...PICKUP_SLOT_IDS], required: true },
   },
   { _id: false },
 );
@@ -132,7 +134,7 @@ const schema = new Schema<CollectionRequest>(
     },
     estimatedFee: decimalField(2, "nonnegative"),
     finalFee: decimalField(2, "nonnegative", false),
-    currency: { type: String, enum: ["BDT"], required: true },
+    currency: { type: String, enum: [PLATFORM_CURRENCY], required: true },
     requestStatus: {
       type: String,
       enum: [...REQUEST_STATUSES],

@@ -4,7 +4,7 @@
 
 This is a proposed business API contract for Express. It is documentation only. Paths, payload names and status codes below are planning choices unless attributed to the PDF. The identity integration's actual paths remain unconfirmed. See [03-role-permissions.md](03-role-permissions.md) for business roles, [04-database-schema.md](04-database-schema.md) for storage and [06-workflow-and-status.md](06-workflow-and-status.md) for transitions.
 
-Base path is proposed as `/api/v1`. Paths below are relative to it. IDs are application IDs except where noted. Dates and timestamps use ISO 8601 in API representations. Monetary amounts and kg are proposed as decimal strings to preserve precision. Currency, precision and rounding require approval.
+Base path is `/api/v1`. Paths below are relative to it. IDs are application IDs except where noted. Dates and timestamps use ISO 8601 in API representations. Monetary amounts and kg use decimal strings to preserve precision. The approved currency is BDT, with two decimal places and ROUND_HALF_UP on the total. Weight precision is three decimal places.
 
 ### Audience and authentication notation
 
@@ -204,3 +204,16 @@ The API validates business fields on the backend. Required fields, enum values, 
 ## 15. Contract notes
 
 Application API paths in this document are proposed. Frontend routes are documented in [01-requirements.md](01-requirements.md). Integration-defined authentication paths, payment callback details, exact limits and unresolved transition cases need confirmation. See [07-documentation-consolidation.md](07-documentation-consolidation.md) for the decision register.
+## Phase 3 Steps 5 and 6 implementation status
+
+The available HTTP catalog routes are `GET /api/v1/categories` and `GET /api/v1/categories/{id}`. Both return active categories. The list accepts `page`, `limit`, `q`, `sort=name` and `order=asc|desc`. Responses use `data` and, for lists, `meta`. Prices are decimal strings. Invalid inputs return 422 and unavailable categories return 404.
+
+Master data business functions for categories, areas and recycling centers live in `src/services/master-data.service.ts`. They include listing, detail, creation, updates and reference checked deletion. They are not mounted as private HTTP routes. Operator provisioning and account management remain deferred until the identity integration is available.
+
+`src/services/collection-request.service.ts` prepares and saves request snapshots, calculates estimates in integer scaled units and generates request numbers. It requires a customer snapshot from the future application identity integration. The creation input accepts category IDs and weights, area ID and pickup details. It rejects extra fields. No customer request HTTP routes or ownership operations are available yet.
+
+The fee calculation uses approved ROUND_HALF_UP once on the total in BDT. Pickup dates use UTC midnight markers for the Asia/Dhaka calendar date. The approved slots are MORNING 09:00–12:00, AFTERNOON 12:00–15:00 and EVENING 15:00–18:00. Past local dates are rejected. Additional booking bounds remain optional and require a decision.
+
+Request creation and reference checked deletion require MongoDB transaction support. They coordinate through writes to the referenced master records. Future recycling record creation must coordinate with center deletion in the same way before center deletion is enabled. The declared unique request number index must be applied before relying on collision detection in a deployment.
+
+Run `npm run build` followed by `node --test tests/models.test.mjs tests/business.test.mjs` for the isolated checks. The business tests use mocked database operations and do not establish live transaction support. Private HTTP handling, ownership, cancellation persistence and the requested temporary 503 responses remain incomplete.

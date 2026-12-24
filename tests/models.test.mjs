@@ -38,7 +38,7 @@ const request = () => ({
     address: "Road 1",
     cityOrArea: "Dhaka",
     preferredDate: new Date("2026-12-25T00:00:00Z"),
-    preferredSlot: "morning",
+    preferredSlot: "MORNING",
   },
   categories: [category()],
   estimatedFee: "15.38",
@@ -118,6 +118,20 @@ test("all eight models import and accept valid documents without a database", as
 });
 
 test("required fields, conditional fields and enums are validated", async () => {
+  await invalid(PaymentModel, { ...payment(), currency: "USD" }, "currency");
+  await invalid(
+    CollectionRequestModel,
+    { ...request(), currency: "USD" },
+    "currency",
+  );
+  await invalid(
+    CollectionRequestModel,
+    {
+      ...request(),
+      pickup: { ...request().pickup, preferredSlot: "NIGHT" },
+    },
+    "pickup.preferredSlot",
+  );
   await invalid(
     UserProfileModel,
     { identityId: "x", role: "OPERATOR", isActive: true },

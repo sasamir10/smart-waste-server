@@ -1,5 +1,7 @@
 # Smart Waste Collection & Recycling Platform — Final Architecture Review
 
+This records the Phase 1 review. Subsequent owner decisions on currency, precision, rounding and pickup slots are recorded in [09](09-implementation-decisions.md).
+
 ## 1. Review scope and decision
 
 The review compares the eight Phase 1 planning steps with the 31-page assignment and the confirmed stack. It checks document alignment and business coverage. It does not constitute a security audit or an implementation test.

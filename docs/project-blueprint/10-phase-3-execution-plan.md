@@ -44,7 +44,7 @@ The confirmed stack remains unchanged. No new repository, paid AI fallback or ad
 
 **Deliverables** — Mongoose application models, business field validation, relationships and model-level tests consistent with [04](04-database-schema.md) and the approved decisions in [09](09-implementation-decisions.md). Include saved category prices and separate estimated and actual quantities. Reconcile the proposed PAID attempt outcome with the earlier SUCCEEDED label before implementation.
 
-**Dependencies** — Approved BDT, two-decimal monetary precision, three-decimal kg and Asia/Dhaka scheduling. Confirm the rounding tie rule, date representation, profile decisions and retention details as needed. Identity reference details remain dependent on separate review.
+**Dependencies** — Approved BDT, two-decimal monetary precision, ROUND_HALF_UP on the total, three-decimal kg and Asia/Dhaka scheduling with the approved slots. Confirm profile decisions and retention details as needed. Identity reference details remain dependent on separate review.
 
 **Verification** — Check required fields, references, agreed numeric scales, status values, historical snapshots and per-category recycling totals. Check that deactivating a center preserves historical references. Exercise valid and invalid business records in a test environment.
 

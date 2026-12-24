@@ -4,7 +4,7 @@
 
 MongoDB stores the application data. Mongoose represents application collections. Better Auth owns its identity and session-related data through the MongoDB adapter. The exact Better Auth collections and identifier representation require verification against the official documentation. This design does not redefine them.
 
-The schema below is a proposed logical design, not a set of implemented models. `R` means required, `O` means optional, and `null` means no value has been recorded yet. Application IDs are MongoDB `ObjectId` values. References use application IDs unless marked as identity references. Timestamps are UTC dates in storage. Proposed decimal storage is `Decimal128` for kg, unit prices and money. Confirm precision, currency and rounding before implementation. Keep amounts in one confirmed currency.
+`R` means required, `O` means optional, and `null` means no value has been recorded yet. Application IDs are MongoDB `ObjectId` values. References use application IDs unless marked as identity references. Timestamps are UTC dates in storage. Use `Decimal128` for kg, unit prices and money. BDT is the approved currency. Money uses two decimal places and ROUND_HALF_UP on the total. Weight uses three decimal places.
 
 Reusable image reference fields are `publicId` (string, R) and `url` (string, R), with optional `width` and `height` (positive integers). These identify a Cloudinary image. Only store image references in application records. A category image is required; other image references are optional. (PDF pp. 26–27)
 
@@ -121,11 +121,11 @@ The embedded request objects have the following proposed fields.
 | Object | Fields |
 | --- | --- |
 | `customerSnapshot` | `name` string R, `phone` string R for pickup contact |
-| `pickup` | `address` string R, `cityOrArea` string R, `preferredDate` date R, `preferredSlot` string R, `instructions` string O |
-| `schedule` | `date` date R, `slot` string R |
+| `pickup` | `address` string R, `cityOrArea` string R, `preferredDate` date R, `preferredSlot` enum R, `instructions` string O |
+| `schedule` | `date` date R, `slot` enum R |
 | `statusHistory` entry | `status` request-status string R, `at` date R, `actorId` ObjectId O referencing `userProfiles` |
 
-The pickup area reference points to the selected service area. The city or area text preserves the displayed pickup context. Slot vocabulary and date interpretation need confirmation. A schedule is absent until the Operator confirms it.
+The pickup area reference points to the selected service area. The city or area text preserves the displayed pickup context. Approved slots are `MORNING`, `AFTERNOON` and `EVENING` in Asia/Dhaka. Pickup dates use UTC midnight markers for the local calendar date. A schedule is absent until the Operator confirms it.
 
 Save the applicable category prices on submission. Later catalog edits leave the snapshots unchanged. The backend calculates the estimated fee from `estimatedKg × unitPricePerKg` and the final fee from `actualKg × unitPricePerKg`, summed across categories. Actual kg never replaces estimated kg. A proposed rule is to require a positive total actual weight before calculating the final fee. Confirm whether zero is allowed for individual categories. (PDF pp. 8–9, 12–13, 19–20)
 
@@ -215,7 +215,7 @@ Generate statistics from stored data. Collection totals use actual kg, category 
 
 Keep historical snapshots and linked collection, payment and recycling records. Deactivate used catalog and Operator records as specified. Deactivate used areas as the proposed interpretation of the source's unused-area deletion rule. No automatic data expiry is specified.
 
-Confirm identity identifier representation and profile setup, currency and rounding, kg precision, date and slot rules, unique catalog naming, payment cancellation mapping, recycling center ownership and the creation timing for pending recycling records. The source does not define retention periods or the complete account deletion workflow.
+Confirm profile setup, any additional booking bounds, unique catalog naming, payment cancellation mapping and the creation timing for pending recycling records. The source does not define retention periods or the complete account deletion workflow.
 
 ## 11. Phase 3 Step 2 implementation note
 
@@ -223,7 +223,7 @@ The application models are exported from `src/models/index.ts`. The files `user-
 
 `identityId` is a unique string reference to the Better Auth user. The application models do not store identity credentials or define Better Auth collections. Payment attempts use `status` with `PENDING`, `PAID`, `FAILED` and `CANCELLED`, superseding the earlier proposed `attemptStatus` and `SUCCEEDED` terminology. Request-level `paymentStatus` retains its separate four values.
 
-Money uses Decimal128 with at most two decimal places and kg uses Decimal128 with at most three. The models accept decimal strings or Decimal128 values and reject JavaScript numbers. Recycling reconciliation compares integer grams derived from decimal text. Fee calculation and total-level rounding remain the responsibility of later business logic.
+Money uses Decimal128 with at most two decimal places and kg uses Decimal128 with at most three. The models accept decimal strings or Decimal128 values and reject JavaScript numbers. Recycling reconciliation compares integer grams derived from decimal text. The request service calculates estimates and rounds the total using ROUND_HALF_UP. Final fee calculation after collection remains deferred.
 
 Schemas declare the indexes above. Payments also declare a partial unique index on `requestId` for `PAID` attempts, expressing the application rule of one successful attempt per request. No gateway-reference uniqueness is assumed. Automatic collection and index creation are disabled for these models. In development, review the declared indexes and existing data before explicitly creating missing indexes. In production, review the index definitions and existing duplicates in a staging environment, then apply approved additive index changes through the deployment process. Do not run index synchronization or remove existing indexes as part of startup.
 

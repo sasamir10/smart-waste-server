@@ -115,6 +115,6 @@ Hosting vendors, database hosting and identity component placement are open. Git
 - Keep categories as the source for public services and request selection. The source explicitly excludes a separate service management system.
 - Use SSLCommerz only and Gemini Free Tier only. No paid AI fallback is part of the design.
 - Confirm Better Auth integration details against official documentation and arrange separate security review before implementation.
-- Confirm currency, monetary precision, weight precision, time zone, available pickup slots and payment cancellation display.
-- Confirm who maintains recycling centers, since the source permits selecting active centers but does not specify a management page.
+- Use the approved BDT currency, two-decimal money, ROUND_HALF_UP on the total, three-decimal kg and Asia/Dhaka pickup slots in [09-implementation-decisions.md](09-implementation-decisions.md). Payment cancellation display and additional booking bounds remain open.
+- Admin manages recycling centers. Operators select active centers and historical references are preserved.
 - Confirm how the two repository URLs should be represented in the final submission.

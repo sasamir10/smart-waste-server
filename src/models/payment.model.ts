@@ -3,6 +3,7 @@ import { decimalField } from "./decimal.js";
 import {
   modelOptions,
   PAYMENT_ATTEMPT_STATUSES,
+  PLATFORM_CURRENCY,
   reference,
   type ApplicationId,
   type Currency,
@@ -32,7 +33,7 @@ const schema = new Schema<Payment>(
     transactionId: { type: String, trim: true, required: true },
     gatewayReference: { type: String, trim: true },
     amount: decimalField(2, "nonnegative"),
-    currency: { type: String, enum: ["BDT"], required: true },
+    currency: { type: String, enum: [PLATFORM_CURRENCY], required: true },
     status: {
       type: String,
       enum: [...PAYMENT_ATTEMPT_STATUSES],

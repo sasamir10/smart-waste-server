@@ -35,15 +35,15 @@ The Project Owner reports that Phase 2 verified API availability, connected Mong
 
 **Confirmed** — The backend calculates the estimate from estimated kg and the final fee from actual kg. Both use the category unit prices saved at request submission. Later catalog changes do not alter those snapshots.
 
-**Approved** — Use BDT as the single platform currency. Monetary values have two decimal places, with rounding applied to the final total. Apply the same total-level rule to estimates and final fees. [SSLCommerz integration documentation](https://developer.sslcommerz.com/doc/v4/)
+**Approved** — Use BDT as the single platform currency. Monetary values have two decimal places. Apply ROUND_HALF_UP once to the final total for estimates and final fees. [SSLCommerz integration documentation](https://developer.sslcommerz.com/doc/v4/)
 
-**Implementation recommendation** — Keep price and fee values as MongoDB Decimal128 and expose decimal strings in API responses. Calculate with decimal-safe arithmetic. With prices in paisa and weights in grams, integer arithmetic can retain the exact intermediate sum. Round the sum once to the nearest paisa. Half-up for non-negative amounts is proposed as the tie-breaking rule and still needs confirmation. Store the currency with each request.
+**Implementation** — Keep price and fee values as MongoDB Decimal128 and expose decimal strings in API responses. With prices in paisa and weights in grams, integer arithmetic retains the exact intermediate sum. Round the sum once to the nearest paisa using ROUND_HALF_UP. Store the currency with each request.
 
-For example, 1.250 kg × 12.30 BDT/kg plus 0.125 kg × 8.00 BDT/kg gives 16.375 BDT before rounding and 16.38 BDT with the proposed half-up rule. Do not round each category subtotal independently.
+For example, 1.250 kg × 12.30 BDT/kg plus 0.125 kg × 8.00 BDT/kg gives 16.375 BDT before rounding and 16.38 BDT after ROUND_HALF_UP. Do not round each category subtotal independently.
 
 MongoDB documents Decimal128 for exact decimal monetary values. [MongoDB monetary data](https://www.mongodb.com/docs/manual/tutorial/model-monetary-data/)
 
-**Open** — Confirm the tie-breaking rule. SSLCommerz's published v4 page lists a BDT transaction range of 10.00–500000.00. Confirm the applicable merchant limits and decide how to handle a fee outside them. No minimum fee or automatic adjustment is assumed. [SSLCommerz integration documentation](https://developer.sslcommerz.com/doc/v4/)
+**Open** — SSLCommerz's published v4 page lists a BDT transaction range of 10.00–500000.00. Confirm the applicable merchant limits and decide how to handle a fee outside them. No minimum fee or automatic adjustment is assumed. [SSLCommerz integration documentation](https://developer.sslcommerz.com/doc/v4/)
 
 ### Weight and recycling
 
@@ -59,11 +59,11 @@ MongoDB documents Decimal128 for exact decimal monetary values. [MongoDB monetar
 
 **Approved** — Use Asia/Dhaka as the application scheduling time zone. Interpret pickup dates and slot times in that zone. Keep event timestamps in UTC and distinguish them from local pickup calendar dates.
 
-**Implementation recommendation** — Exchange pickup calendar dates as YYYY-MM-DD and slot identifiers separately. The blueprint proposes date fields. One storage option is a UTC-midnight date marker whose calendar portion is read without local-time conversion. Choose the representation consistently before model creation. Convert a local date and slot to an instant only when an instant is required.
+**Implementation** — Exchange pickup calendar dates as YYYY-MM-DD and slot identifiers separately. Store the local date as a UTC midnight marker and read its calendar portion without local-time conversion. Convert a local date and slot to an instant when an instant is required.
 
-Start with two proposed slots, 09:00–12:00 and 13:00–16:00 local time. Accept a preferred date from the next local day through 30 days ahead. An Operator confirms a valid date and slot for an approved assignment. Validate against the local current date on the backend. These windows and lead times are proposals, not PDF requirements.
+**Approved** — The Asia/Dhaka slots are MORNING 09:00–12:00, AFTERNOON 12:00–15:00 and EVENING 15:00–18:00. Validate preferred dates against the current Dhaka calendar date. The implementation rejects past dates and supports explicit booking bounds when supplied.
 
-**Open** — Confirm slots, booking horizon, same-day handling and how reassignment affects an existing schedule. Confirm Admin cancellation and rejection transitions after approval or scheduling.
+**Open** — Confirm any booking horizon or additional same-day rules and how reassignment affects an existing schedule. Confirm Admin cancellation and rejection transitions after approval or scheduling.
 
 ### Recycling centers
 
@@ -138,9 +138,9 @@ No token format, provider endpoint, plugin, credential value or security procedu
 
 | Decision | Owner or dependency | Needed before |
 | --- | --- | --- |
-| Rounding tie-breaking rule and gateway amount limits | Project Owner | Fee and payment model decisions |
+| Gateway amount limits | Project Owner | Payment model decisions |
 | Individual-category zero handling and upper limits | Project Owner | Quantity schema and forms |
-| Slots, booking horizon and reassignment behavior | Project Owner | Scheduling workflow |
+| Booking horizon, additional same-day rules and reassignment behavior | Project Owner | Scheduling workflow |
 | Deletion of unreferenced centers, if needed | Project Owner | Any additional center operations |
 | Cancellation mapping and ambiguous transitions | Project Owner | Payment and workflow implementation |
 | Identity, Google login, Admin setup and payment technical design | Separate technical review and owner approval | Relevant implementation prompts |

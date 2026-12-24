@@ -111,6 +111,8 @@ The business requirements call for unique transaction references, one successful
 
 The backend calculates the final fee as the sum of actual kg multiplied by saved price per kg for each category. Estimated kg and actual kg remain separate. The estimate uses the saved unit prices and estimated kg. Catalog price changes do not change the request's saved prices. The Operator does not enter prices or final fees.
 
+Both fees use BDT and ROUND_HALF_UP to two decimal places once after summing. Pickup slots are MORNING 09:00–12:00, AFTERNOON 12:00–15:00 and EVENING 15:00–18:00 in Asia/Dhaka. Compare pickup dates with the current Dhaka calendar date and preserve the selected date and slot.
+
 For each category, recyclable kg plus non-recyclable kg must equal the actual collected kg. The split must use the agreed weight precision. A center, if selected, must be active. Use only PENDING and PROCESSED for recycling records. A request cannot be completed until every selected category is processed and payment is PAID.
 
 ## 6. Notifications

@@ -49,7 +49,8 @@ export const NOTIFICATION_TYPES = [
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
-export type Currency = "BDT";
+export const PLATFORM_CURRENCY = "BDT" as const;
+export type Currency = typeof PLATFORM_CURRENCY;
 export interface Timestamps {
   createdAt?: Date;
   updatedAt?: Date;

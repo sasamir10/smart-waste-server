@@ -24,16 +24,18 @@ The PDF requires Better Auth with JWT integration and backend authorization. The
 
 ## 4. Decision register
 
+This register incorporates the owner decisions recorded in [09](09-implementation-decisions.md). The original Phase 1 review remains historical. Current implementation status is recorded in [05](05-api-specification.md).
+
 | Decision | Current position | Open question |
 | --- | --- | --- |
-| Currency and monetary precision | Decimal storage proposed | Which currency and number of decimal places apply? |
-| Rounding | Sum of per-category actual kg × saved unit price | At what step and with which rule should amounts be rounded? |
-| Weight precision | Decimal storage proposed | What kg precision and zero-weight rules apply? |
-| Pickup slots | Preferred and confirmed slots are distinct | Which slots are available and may they change? |
-| Time zone | UTC storage proposed | Which local zone defines pickup dates and report months? |
+| Currency and monetary precision | BDT, two decimal places | Approved |
+| Rounding | ROUND_HALF_UP once on the sum | Approved |
+| Weight precision | Three decimal places | Individual zero-weight rules and upper limits remain open |
+| Pickup slots | MORNING 09:00–12:00, AFTERNOON 12:00–15:00, EVENING 15:00–18:00 | Additional booking bounds and reassignment behavior remain open |
+| Time zone | Asia/Dhaka for pickup dates, UTC for timestamps | Report month boundaries remain open |
 | Payment cancellation | Retain a CANCELLED attempt, keep request-level status within the four PDF values | Should cancellation return the request to UNPAID or another allowed value? |
 | Payment integration | SSLCommerz only; verified success and one successful payment per request | Confirm provider fields, result mapping, callback contract and technical consistency safeguards. |
-| Recycling centers | Active selection only | Who supplies and maintains center data? |
+| Recycling centers | Admin manages centers; Operators select active centers | Confirm deletion behavior for unused centers if needed |
 | Better Auth | Identity managed by Better Auth with MongoDB adapter and JWT integration required | Verify supported integration, identity mapping and session behavior against official documentation. |
 | Admin initialization | Initial setup required | What approved setup process will be used? |
 | Google login | Required by the PDF | Confirm provider configuration and how required phone data is collected. |
