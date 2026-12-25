@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { parseInput } from "../validators/master-data.js";
+import { getPlatformAnalytics } from "../services/platform-analytics.service.js";
 import {
   getAdminOverview,
   getOperatorDirectoryEntry,
@@ -48,6 +49,9 @@ adminRouter.use(authenticateIdentity, requireRole("ADMIN"));
 
 adminRouter.get("/overview", async (_request, response) => {
   response.json({ data: toApiValue(await getAdminOverview()) });
+});
+adminRouter.get("/analytics", async (request, response) => {
+  response.json({ data: toApiValue(await getPlatformAnalytics(request.query)) });
 });
 adminRouter.get("/operators", async (request, response) => {
   response.json(await listOperatorDirectory(request.query));

@@ -309,6 +309,9 @@ test("collections and indexes match the model contract", () => {
         [{ operatorId: 1, requestStatus: 1, createdAt: 1 }],
         [{ requestStatus: 1, paymentStatus: 1, createdAt: 1 }],
         [{ areaId: 1, createdAt: 1 }],
+        [{ createdAt: 1 }],
+        [{ collectionDate: 1 }],
+        [{ "statusHistory.status": 1, "statusHistory.at": 1 }],
       ],
     ],
     [
@@ -318,6 +321,8 @@ test("collections and indexes match the model contract", () => {
         [{ transactionId: 1 }, true],
         [{ requestId: 1, createdAt: 1 }],
         [{ customerId: 1, createdAt: 1 }],
+        [{ createdAt: 1 }],
+        [{ status: 1, verifiedAt: 1 }],
         [{ requestId: 1 }, true, { status: "PAID" }],
       ],
     ],

@@ -168,6 +168,9 @@ schema.index({ customerId: 1, createdAt: 1 });
 schema.index({ operatorId: 1, requestStatus: 1, createdAt: 1 });
 schema.index({ requestStatus: 1, paymentStatus: 1, createdAt: 1 });
 schema.index({ areaId: 1, createdAt: 1 });
+schema.index({ createdAt: 1 });
+schema.index({ collectionDate: 1 });
+schema.index({ "statusHistory.status": 1, "statusHistory.at": 1 });
 
 export const CollectionRequestModel =
   (models.CollectionRequest as Model<CollectionRequest> | undefined) ??

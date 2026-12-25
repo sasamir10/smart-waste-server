@@ -56,6 +56,8 @@ const schema = new Schema<Payment>(
 schema.index({ transactionId: 1 }, { unique: true });
 schema.index({ requestId: 1, createdAt: 1 });
 schema.index({ customerId: 1, createdAt: 1 });
+schema.index({ createdAt: 1 });
+schema.index({ status: 1, verifiedAt: 1 });
 // Enforce the application rule of one successful attempt per request.
 schema.index(
   { requestId: 1 },
