@@ -26,7 +26,7 @@ app.all("/api/auth/*splat", async (request, response, next) => {
   }
 });
 
-app.use(express.json());
+app.use(express.json({ limit: "8mb" }));
 app.use("/api", apiRouter);
 app.use(notFound);
 app.use(errorHandler);

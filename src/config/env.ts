@@ -15,6 +15,18 @@ const serverEnvironmentSchema = z
     MONGODB_URI: z.string().regex(/^mongodb(?:\+srv)?:\/\/.+/, {
       message: "MONGODB_URI must be a MongoDB connection URI.",
     }),
+    SSLCOMMERZ_STORE_ID: z.string().min(1).optional(),
+    SSLCOMMERZ_STORE_PASSWORD: z.string().min(1).optional(),
+    SSLCOMMERZ_BASE_URL: z.url().optional(),
+    SSLCOMMERZ_SUCCESS_URL: z.url().optional(),
+    SSLCOMMERZ_FAIL_URL: z.url().optional(),
+    SSLCOMMERZ_CANCEL_URL: z.url().optional(),
+    SSLCOMMERZ_IPN_URL: z.url().optional(),
+    GEMINI_API_KEY: z.string().min(1).optional(),
+    GEMINI_MODEL: z.string().min(1).optional(),
+    CLOUDINARY_CLOUD_NAME: z.string().min(1).optional(),
+    CLOUDINARY_API_KEY: z.string().min(1).optional(),
+    CLOUDINARY_API_SECRET: z.string().min(1).optional(),
   })
   .refine(
     (value) =>

@@ -24,6 +24,10 @@ export interface Payment extends Timestamps {
   method?: string | null;
   outcomeDetail?: string | null;
   verifiedAt?: Date | null;
+  redirectUrl?: string | null;
+  expiresAt?: Date | null;
+  valId?: string | null;
+  riskLevel?: string | null;
 }
 
 const schema = new Schema<Payment>(
@@ -42,6 +46,10 @@ const schema = new Schema<Payment>(
     method: { type: String, trim: true },
     outcomeDetail: { type: String, trim: true },
     verifiedAt: { type: Date, default: null },
+    redirectUrl: { type: String, trim: true },
+    expiresAt: { type: Date, default: null },
+    valId: { type: String, trim: true },
+    riskLevel: { type: String, trim: true },
   },
   modelOptions("payments"),
 );

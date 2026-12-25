@@ -18,6 +18,7 @@ import {
   getRequestId,
   toApiValue,
 } from "./route-utils.js";
+import { createNotification } from "../services/notification.service.js";
 
 export const operatorRouter = Router();
 
@@ -70,6 +71,7 @@ operatorRouter.post("/requests/:id/schedule", async (request, response) => {
     profileId,
     input.body,
   );
+  await createNotification({ recipientId: result.customerId, type: "REQUEST_SCHEDULED", message: "Your collection pickup schedule was confirmed.", requestId: result._id });
   response.json({ data: toApiValue(result) });
 });
 
@@ -91,5 +93,6 @@ operatorRouter.post("/requests/:id/collection", async (request, response) => {
     profileId,
     input.body,
   );
+  await createNotification({ recipientId: result.customerId, type: "REQUEST_COLLECTED", message: "Collection completed and your final fee is available.", requestId: result._id });
   response.json({ data: toApiValue(result) });
 });

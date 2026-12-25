@@ -3,7 +3,9 @@ import { decimalField, toScaledInteger } from "./decimal.js";
 import {
   modelOptions,
   RECYCLING_STATUSES,
+  imageReferenceSchema,
   reference,
+  type ImageReference,
   type ApplicationId,
   type RecyclingStatus,
   type Timestamps,
@@ -22,6 +24,7 @@ export interface RecyclingRecord extends Timestamps {
   notes?: string | null;
   status: RecyclingStatus;
   processedAt?: Date | null;
+  evidenceImages?: ImageReference[];
 }
 
 // Validate the split when any of the three weight fields changes.
@@ -62,6 +65,10 @@ const schema = new Schema<RecyclingRecord>(
     notes: { type: String, trim: true },
     status: { type: String, enum: [...RECYCLING_STATUSES], required: true },
     processedAt: { type: Date, default: null },
+    evidenceImages: {
+      type: [imageReferenceSchema],
+      default: [],
+    },
   },
   modelOptions("recyclingRecords"),
 );

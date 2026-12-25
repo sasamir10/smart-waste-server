@@ -21,6 +21,7 @@ import {
   getRequestId,
   toApiValue,
 } from "./route-utils.js";
+import { createNotification } from "../services/notification.service.js";
 
 export const customerRouter = Router();
 
@@ -58,6 +59,12 @@ customerRouter.post("/requests", async (request, response) => {
     id: new mongoose.Types.ObjectId(getProfileId(request)),
     name: identity.name,
     phone,
+  });
+  await createNotification({
+    recipientId: getProfileId(request),
+    type: "REQUEST_SUBMITTED",
+    message: `Collection request ${result.requestNumber} was submitted.`,
+    requestId: result._id,
   });
   response.status(201).json({ data: toApiValue(result) });
 });
@@ -100,5 +107,11 @@ customerRouter.post("/requests/:id/cancel", async (request, response) => {
       : parseInput(z.object({ version: z.number().int().nonnegative() }).strict(), request.body).version,
     profileId,
   );
+  await createNotification({
+    recipientId: profileId,
+    type: "REQUEST_CANCELLED",
+    message: "Your collection request was cancelled.",
+    requestId: getRequestId(request),
+  });
   response.json({ data: toApiValue(result) });
 });

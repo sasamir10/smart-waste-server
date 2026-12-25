@@ -57,6 +57,7 @@ export interface CollectionRequest extends Timestamps {
   collectionDate?: Date | null;
   collectionNotes?: string | null;
   proofImage?: ImageReference | null;
+  requestImages?: ImageReference[];
   rejectionReason?: string | null;
   statusHistory: RequestStatusEntry[];
 }
@@ -150,6 +151,7 @@ const schema = new Schema<CollectionRequest>(
     collectionDate: { type: Date, default: null },
     collectionNotes: { type: String, trim: true },
     proofImage: { type: imageReferenceSchema },
+    requestImages: { type: [imageReferenceSchema], default: [] },
     rejectionReason: {
       type: String,
       trim: true,

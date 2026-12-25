@@ -40,6 +40,7 @@ import {
   deactivateOperator,
   provisionOperator,
 } from "../services/admin-operators.service.js";
+import { createNotification } from "../services/notification.service.js";
 
 export const adminRouter = Router();
 
@@ -151,20 +152,26 @@ adminRouter.get("/requests/:id", async (request, response) => {
 adminRouter.post("/requests/:id/approve", async (request, response) => {
   const { version, body } = actionInput(request);
   const result = await approveRequest(request.params.id, version, body);
+  await createNotification({ recipientId: result.customerId, type: "REQUEST_APPROVED", message: "Your collection request was approved.", requestId: result._id });
+  if (result.operatorId) await createNotification({ recipientId: result.operatorId, type: "REQUEST_ASSIGNED", message: "A collection request was assigned to you.", requestId: result._id });
   response.json({ data: toApiValue(result) });
 });
 adminRouter.post("/requests/:id/reassign", async (request, response) => {
   const { version, body } = actionInput(request);
   const result = await reassignRequest(request.params.id, version, body);
+  await createNotification({ recipientId: result.customerId, type: "REQUEST_REASSIGNED", message: "Your assigned collection Operator was updated.", requestId: result._id });
+  if (result.operatorId) await createNotification({ recipientId: result.operatorId, type: "REQUEST_ASSIGNED", message: "A collection request was reassigned to you.", requestId: result._id });
   response.json({ data: toApiValue(result) });
 });
 adminRouter.post("/requests/:id/reject", async (request, response) => {
   const { version, body } = actionInput(request);
   const result = await rejectRequest(request.params.id, version, body);
+  await createNotification({ recipientId: result.customerId, type: "REQUEST_REJECTED", message: "Your collection request was rejected.", requestId: result._id });
   response.json({ data: toApiValue(result) });
 });
 adminRouter.post("/requests/:id/cancel", async (request, response) => {
   const { version } = actionInput(request);
   const result = await cancelRequest(request.params.id, version);
+  await createNotification({ recipientId: result.customerId, type: "REQUEST_CANCELLED", message: "Your collection request was cancelled.", requestId: result._id });
   response.json({ data: toApiValue(result) });
 });
