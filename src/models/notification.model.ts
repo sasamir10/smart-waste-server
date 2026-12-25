@@ -33,6 +33,8 @@ const schema = new Schema<Notification>(
   },
 );
 schema.index({ recipientId: 1, createdAt: 1 });
+schema.index({ recipientId: 1, readAt: 1, createdAt: 1 });
+schema.index({ recipientId: 1, type: 1, createdAt: 1 });
 
 export const NotificationModel =
   (models.Notification as Model<Notification> | undefined) ??

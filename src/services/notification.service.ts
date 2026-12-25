@@ -39,11 +39,15 @@ export async function listNotifications(profileId: string, raw: unknown) {
     page: z.coerce.number().int().min(1).default(1),
     limit: z.coerce.number().int().min(1).max(100).default(20),
     unread: z.enum(["true", "false"]).optional(),
-  }), raw);
+    type: z.string().trim().min(1).max(64).optional(),
+    q: z.string().trim().min(1).max(100).optional(),
+  }).strict(), raw);
   const recipientId = parseInput(objectIdInput, profileId);
   const filter: Record<string, unknown> = { recipientId };
   if (query.unread === "true") filter.readAt = null;
   if (query.unread === "false") filter.readAt = { $ne: null };
+  if (query.type) filter.type = query.type;
+  if (query.q) filter.message = new RegExp(query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
   const [data, total, unreadCount] = await Promise.all([
     NotificationModel.find(filter).sort({ createdAt: -1 }).skip((query.page - 1) * query.limit).limit(query.limit).lean(),
     NotificationModel.countDocuments(filter),

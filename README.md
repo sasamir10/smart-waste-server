@@ -6,6 +6,14 @@ The Express and TypeScript backend serves the Smart Waste Collection & Recycling
 
 Use `.env.example` as the reference for local configuration. Configure a MongoDB instance for the application before starting the server. Run `npm install`, then `npm run dev`. The health endpoints are `/api/health` and `/api/health/ready` on the configured server base URL.
 
+## Google OAuth
+
+Configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, and `CLIENT_ORIGIN`. Register the Google callback as `<BETTER_AUTH_URL>/api/auth/callback/google` and the client callback as `<CLIENT_ORIGIN>/auth/callback`. Set `NEXT_PUBLIC_GOOGLE_LOGIN_ENABLED=true` when both server credentials are active. Better Auth requires verified local email ownership before implicit duplicate-email linking. New identities receive the `CUSTOMER` profile only; privileged profiles require separate bootstrap or operator provisioning.
+
+## Demo provisioning
+
+Create the three Better Auth identities through the normal email/password sign-up flow or through verified Google sign-in. Set `DEMO_ADMIN_IDENTITY_ID`, `DEMO_OPERATOR_IDENTITY_ID`, and `DEMO_CUSTOMER_IDENTITY_ID` plus optional profile phones, then run `npm run demo:provision-profiles`. The script is idempotent but never creates passwords or public privileged accounts. Use `npm run auth:bootstrap-admin -- <admin-identity-id>` for the one-time initial Admin bootstrap.
+
 ## Checks and production build
 
 Run `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`. Tests compile the server before running. After building, `npm start` runs the compiled application.

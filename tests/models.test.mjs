@@ -334,9 +334,18 @@ test("collections and indexes match the model contract", () => {
         [{ requestId: 1, categoryId: 1 }, true],
         [{ centerId: 1, processedAt: 1 }],
         [{ status: 1, processedAt: 1 }],
+        [{ createdAt: 1 }],
       ],
     ],
-    [NotificationModel, "notifications", [[{ recipientId: 1, createdAt: 1 }]]],
+    [
+      NotificationModel,
+      "notifications",
+      [
+        [{ recipientId: 1, createdAt: 1 }],
+        [{ recipientId: 1, readAt: 1, createdAt: 1 }],
+        [{ recipientId: 1, type: 1, createdAt: 1 }],
+      ],
+    ],
   ];
   for (const [Model, collection, expected] of specs) {
     assert.equal(Model.collection.name, collection);

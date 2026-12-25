@@ -90,16 +90,56 @@ export async function initiatePayment(profileId: string, requestId: unknown) {
 }
 
 export async function listPayments(profileId: string, raw: unknown) {
-  const query = parseInput(z.object({ page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(100).default(20) }), raw);
+  const query = parseInput(z.object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    q: z.string().trim().min(1).max(100).optional(),
+    status: z.enum(["PENDING", "PAID", "FAILED", "CANCELLED"]).optional(),
+    sort: z.enum(["createdAt", "amount", "status"]).default("createdAt"),
+    order: z.enum(["asc", "desc"]).default("desc"),
+  }).strict(), raw);
   const filter = { customerId: parseInput(objectIdInput, profileId) };
+  if (query.status) Object.assign(filter, { status: query.status });
+  if (query.q) Object.assign(filter, {
+    $or: [
+      { transactionId: new RegExp(query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") },
+      { gatewayReference: new RegExp(query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") },
+    ],
+  });
   const [data, total] = await Promise.all([
-    PaymentModel.find(filter).sort({ createdAt: -1 }).skip((query.page - 1) * query.limit).limit(query.limit).populate("requestId", "requestNumber").lean(),
+    PaymentModel.find(filter).sort({ [query.sort]: query.order === "asc" ? 1 : -1, _id: 1 }).skip((query.page - 1) * query.limit).limit(query.limit).populate("requestId", "requestNumber").lean(),
     PaymentModel.countDocuments(filter),
   ]);
   return { data, meta: { page: query.page, limit: query.limit, total, totalPages: Math.ceil(total / query.limit) } };
 }
 
-export async function processPaymentNotification(raw: unknown) {
+export async function listAdminPayments(raw: unknown) {
+  const query = parseInput(z.object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    q: z.string().trim().min(1).max(100).optional(),
+    status: z.enum(["PENDING", "PAID", "FAILED", "CANCELLED"]).optional(),
+    customerId: objectIdInput.optional(),
+    requestId: objectIdInput.optional(),
+    sort: z.enum(["createdAt", "amount", "status", "verifiedAt"]).default("createdAt"),
+    order: z.enum(["asc", "desc"]).default("desc"),
+  }).strict(), raw);
+  const filter: Record<string, unknown> = {};
+  if (query.status) filter.status = query.status;
+  if (query.customerId) filter.customerId = query.customerId;
+  if (query.requestId) filter.requestId = query.requestId;
+  if (query.q) {
+    const search = new RegExp(query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    filter.$or = [{ transactionId: search }, { gatewayReference: search }];
+  }
+  const [data, total] = await Promise.all([
+    PaymentModel.find(filter).sort({ [query.sort]: query.order === "asc" ? 1 : -1, _id: 1 }).skip((query.page - 1) * query.limit).limit(query.limit).populate("requestId", "requestNumber").populate("customerId", "phone isActive").lean(),
+    PaymentModel.countDocuments(filter),
+  ]);
+  return { data, meta: { page: query.page, limit: query.limit, total, totalPages: Math.ceil(total / query.limit) } };
+}
+
+export async function processPaymentNotification(raw: unknown, trustedStatusUpdate = false) {
   const input = z.object({
     tran_id: z.string().min(1),
     val_id: z.string().min(1).optional(),
@@ -112,6 +152,7 @@ export async function processPaymentNotification(raw: unknown) {
   }
   if (payment.status === "PAID") return { status: "PAID", transactionId: payment.transactionId };
   if (input.status === "FAILED") {
+    if (!trustedStatusUpdate) return { status: "PENDING", transactionId: payment.transactionId };
     await PaymentModel.updateOne({ _id: payment._id }, { $set: { status: "FAILED", outcomeDetail: "Provider reported failure" } });
     await CollectionRequestModel.updateOne(
       { _id: payment.requestId, customerId: payment.customerId, paymentStatus: "PENDING" },
@@ -121,6 +162,7 @@ export async function processPaymentNotification(raw: unknown) {
     return { status: "FAILED", transactionId: payment.transactionId };
   }
   if (input.status === "CANCELLED") {
+    if (!trustedStatusUpdate) return { status: "PENDING", transactionId: payment.transactionId };
     await PaymentModel.updateOne({ _id: payment._id }, { $set: { status: "CANCELLED", outcomeDetail: "Provider reported cancellation" } });
     await CollectionRequestModel.updateOne(
       { _id: payment.requestId, customerId: payment.customerId, paymentStatus: "PENDING" },

@@ -4,7 +4,7 @@ import { getProfileId, getRequestId, toApiValue } from "./route-utils.js";
 import { createRecyclingRecord, listRecyclingRecords, updatePendingRecyclingRecord, processRecyclingRecord, completeRecyclingRequest } from "../services/recycling.service.js";
 import { getRecyclingSummary } from "../services/recycling-summary.service.js";
 import { RecyclingRecordModel } from "../models/index.js";
-import { initiatePayment, listPayments } from "../services/payment.service.js";
+import { initiatePayment, listAdminPayments, listPayments } from "../services/payment.service.js";
 import { processPaymentNotification } from "../services/payment.service.js";
 import { listNotifications, markNotificationRead, markAllNotificationsRead } from "../services/notification.service.js";
 import { askGemini } from "../services/gemini.service.js";
@@ -15,7 +15,7 @@ export const phase7Router = Router();
 
 phase7Router.get("/v1/phase7/open", (_req, res) => res.json({ data: { phase: 7, status: "application-ready" } }));
 
-phase7Router.post("/v1/payments/ipn", async (req, res) => res.json({ data: await processPaymentNotification(req.body) }));
+phase7Router.post("/v1/payments/ipn", async (req, res) => res.json({ data: await processPaymentNotification(req.body, true) }));
 phase7Router.post("/v1/payments/callback/success", async (req, res) => res.json({ data: await processPaymentNotification(req.body) }));
 phase7Router.post("/v1/payments/callback/fail", async (req, res) => res.json({ data: await processPaymentNotification({ ...req.body, status: "FAILED" }) }));
 phase7Router.post("/v1/payments/callback/cancel", async (req, res) => res.json({ data: await processPaymentNotification({ ...req.body, status: "CANCELLED" }) }));
@@ -49,6 +49,10 @@ phase7Router.post("/v1/admin/requests/:id/recycling/complete", async (req, res) 
   const result = await completeRecyclingRequest(req.params.id);
   await createNotification({ recipientId: result.customerId, type: "RECYCLING_COMPLETED", message: "Recycling processing is complete.", requestId: result._id });
   res.json({ data: toApiValue(result) });
+});
+
+phase7Router.get("/v1/admin/payments", authenticateIdentity, requireRole("ADMIN"), async (req, res) => {
+  res.json(toApiValue(await listAdminPayments(req.query)));
 });
 
 phase7Router.post("/v1/me/payments/request/:id/initiate", authenticateIdentity, requireRole("CUSTOMER"), async (req, res) => {

@@ -3,6 +3,7 @@ import { betterAuth } from "better-auth";
 import { jwt } from "better-auth/plugins";
 import { env } from "../config/env.js";
 import { getAuthDatabase } from "./database.js";
+import { UserProfileModel } from "../models/index.js";
 
 function createAuth() {
   if (!env.BETTER_AUTH_SECRET || !env.BETTER_AUTH_URL) {
@@ -24,6 +25,16 @@ function createAuth() {
     database: mongodbAdapter(database, { client }),
     trustedOrigins: [new URL(env.CLIENT_ORIGIN).origin],
     emailAndPassword: { enabled: true },
+    account: {
+      updateAccountOnSignIn: true,
+      accountLinking: {
+        enabled: true,
+        disableImplicitLinking: false,
+        requireLocalEmailVerified: true,
+        allowDifferentEmails: false,
+        trustedProviders: env.GOOGLE_CLIENT_ID ? ["google"] : [],
+      },
+    },
     ...(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
       ? {
           socialProviders: {
@@ -34,6 +45,25 @@ function createAuth() {
           },
         }
       : {}),
+    databaseHooks: {
+      user: {
+        create: {
+          after: async (user) => {
+            await UserProfileModel.findOneAndUpdate(
+              { identityId: String(user.id) },
+              {
+                $setOnInsert: {
+                  identityId: String(user.id),
+                  role: "CUSTOMER",
+                  isActive: true,
+                },
+              },
+              { upsert: true, runValidators: true },
+            );
+          },
+        },
+      },
+    },
     plugins: [
       jwt({
         jwks: {

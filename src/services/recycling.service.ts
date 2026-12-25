@@ -45,8 +45,10 @@ const recyclingListQuery = z.object({
   centerId: objectIdInput.optional(),
   requestId: objectIdInput.optional(),
   categoryId: objectIdInput.optional(),
+  q: z.string().trim().min(1).max(100).optional(),
+  sort: z.enum(["createdAt", "processedAt", "status"]).default("createdAt"),
   order: z.enum(["asc", "desc"]).default("desc"),
-});
+}).strict();
 
 export async function listRecyclingRecords(raw: unknown) {
   const query = parseInput(recyclingListQuery, raw);
@@ -55,10 +57,13 @@ export async function listRecyclingRecords(raw: unknown) {
     ...(query.centerId ? { centerId: query.centerId } : {}),
     ...(query.requestId ? { requestId: query.requestId } : {}),
     ...(query.categoryId ? { categoryId: query.categoryId } : {}),
+    ...(query.q
+      ? { notes: new RegExp(query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") }
+      : {}),
   };
   const [data, total] = await Promise.all([
     RecyclingRecordModel.find(filter)
-      .sort({ createdAt: query.order === "asc" ? 1 : -1, _id: 1 })
+      .sort({ [query.sort]: query.order === "asc" ? 1 : -1, _id: 1 })
       .skip((query.page - 1) * query.limit)
       .limit(query.limit)
       .populate("requestId", "requestNumber")

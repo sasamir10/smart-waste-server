@@ -54,7 +54,7 @@ export async function getAdminOverview() {
 export async function listOperatorDirectory(raw: unknown) {
   const query = parseInput(
     masterListQuery.extend({
-      sort: z.literal("createdAt").default("createdAt"),
+      sort: z.enum(["createdAt", "phone", "isActive"]).default("createdAt"),
     }),
     raw,
   );

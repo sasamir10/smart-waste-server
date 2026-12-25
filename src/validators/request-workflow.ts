@@ -73,6 +73,7 @@ export const operatorListQuery = requestListQuery.extend({
 
 export const adminRequestListQuery = requestListQuery
   .extend({
+    sort: z.enum(["createdAt", "requestNumber", "requestStatus", "paymentStatus"]).default("createdAt"),
     areaId: objectIdInput.optional(),
     operatorId: objectIdInput.optional(),
     createdFrom: z.iso.datetime({ offset: true }).optional(),

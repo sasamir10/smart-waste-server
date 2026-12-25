@@ -76,6 +76,7 @@ const schema = new Schema<RecyclingRecord>(
 schema.index({ requestId: 1, categoryId: 1 }, { unique: true });
 schema.index({ centerId: 1, processedAt: 1 });
 schema.index({ status: 1, processedAt: 1 });
+schema.index({ createdAt: 1 });
 
 export const RecyclingRecordModel =
   (models.RecyclingRecord as Model<RecyclingRecord> | undefined) ??
