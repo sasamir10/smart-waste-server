@@ -5,219 +5,721 @@ import { env } from "../config/env.js";
 import { BusinessError } from "../errors/business-error.js";
 import { CollectionRequestModel, PaymentModel } from "../models/index.js";
 import { objectIdInput, parseInput } from "../validators/master-data.js";
+import { withBusinessTransaction } from "./business-transaction.js";
 import { createNotification } from "./notification.service.js";
 
 function configured() {
   if (!env.SSLCOMMERZ_STORE_ID || !env.SSLCOMMERZ_STORE_PASSWORD) {
-    throw new BusinessError(503, "PAYMENT_PROVIDER_UNAVAILABLE", "SSLCommerz is not configured.");
+    throw new BusinessError(
+      503,
+      "PAYMENT_PROVIDER_UNAVAILABLE",
+      "SSLCommerz is not configured.",
+    );
   }
+}
+
+function normalizedAmount(value: unknown) {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const text = String(value).trim();
+  if (!/^\d+(?:\.\d{1,2})?$/.test(text)) return null;
+  const [whole, fraction = ""] = text.split(".");
+  return `${whole}.${fraction.padEnd(2, "0")}`;
+}
+
+async function queryTransactionByTranId(transactionId: string) {
+  const base = (
+    env.SSLCOMMERZ_BASE_URL ?? "https://sandbox.sslcommerz.com"
+  ).replace(/\/$/, "");
+  const params = new URLSearchParams({
+    tran_id: transactionId,
+    store_id: env.SSLCOMMERZ_STORE_ID!,
+    store_passwd: env.SSLCOMMERZ_STORE_PASSWORD!,
+    v: "1",
+    format: "json",
+  });
+  let payload: Record<string, unknown>;
+  try {
+    const response = await fetch(
+      `${base}/validator/api/merchantTransIDvalidationAPI.php?${params}`,
+    );
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    payload = (await response.json()) as Record<string, unknown>;
+  } catch {
+    throw new BusinessError(
+      502,
+      "PAYMENT_PROVIDER_ERROR",
+      "Provider transaction verification could not be completed.",
+    );
+  }
+  if (
+    payload.APIConnect !== undefined &&
+    String(payload.APIConnect).toUpperCase() !== "DONE"
+  ) {
+    throw new BusinessError(
+      502,
+      "PAYMENT_PROVIDER_ERROR",
+      "Provider transaction query did not complete.",
+    );
+  }
+  if (
+    payload.no_of_trans_found !== undefined &&
+    Number(payload.no_of_trans_found) <= 0
+  ) {
+    return [];
+  }
+  if (Array.isArray(payload.element)) {
+    return (payload.element as Array<Record<string, unknown>>).filter(
+      (entry) => entry?.tran_id === transactionId,
+    );
+  }
+  return payload.tran_id === transactionId ? [payload] : [];
 }
 
 export async function initiatePayment(profileId: string, requestId: unknown) {
   configured();
   const customerId = parseInput(objectIdInput, profileId);
   const id = parseInput(objectIdInput, requestId);
-  const request = await CollectionRequestModel.findOne({ _id: id, customerId }).lean();
-  if (!request) throw new BusinessError(404, "NOT_FOUND", "Request was not found.");
-  if (request.requestStatus !== "AWAITING_PAYMENT" || request.paymentStatus !== "UNPAID" || !request.finalFee) {
-    throw new BusinessError(409, "PAYMENT_NOT_ELIGIBLE", "This request is not awaiting payment.");
-  }
-  const active = await PaymentModel.findOne({ requestId: id, status: "PENDING", expiresAt: { $gt: new Date() } }).lean();
-  if (active) throw new BusinessError(409, "PAYMENT_SESSION_ACTIVE", "A pending payment session already exists.");
-  const claimed = await CollectionRequestModel.findOneAndUpdate(
-    { _id: id, customerId, requestStatus: "AWAITING_PAYMENT", paymentStatus: "UNPAID" },
-    { $set: { paymentStatus: "PENDING" } },
-    { new: true },
-  ).lean();
-  if (!claimed) throw new BusinessError(409, "PAYMENT_NOT_ELIGIBLE", "This request is not awaiting a new payment.");
-  await PaymentModel.updateMany(
-    { requestId: id, customerId, status: "PENDING" },
-    { $set: { status: "FAILED", outcomeDetail: "Superseded by a new payment attempt" } },
+  const transactionId = `SW-${Date.now()}-${crypto.randomBytes(5).toString("hex")}`;
+
+  const { payment, amount, customerPhone } = await withBusinessTransaction(
+    async (session) => {
+      const request = await CollectionRequestModel.findOne({
+        _id: id,
+        customerId,
+      })
+        .session(session)
+        .lean();
+      if (!request) {
+        throw new BusinessError(404, "NOT_FOUND", "Request was not found.");
+      }
+      if (
+        request.requestStatus !== "AWAITING_PAYMENT" ||
+        !["UNPAID", "FAILED", "PENDING"].includes(request.paymentStatus) ||
+        !request.finalFee
+      ) {
+        throw new BusinessError(
+          409,
+          "PAYMENT_NOT_ELIGIBLE",
+          "This request is not awaiting payment.",
+        );
+      }
+
+      const now = new Date();
+      const pendingAttempts = await PaymentModel.find({
+        requestId: id,
+        status: "PENDING",
+      })
+        .session(session)
+        .lean();
+      const hasActiveUnexpired = pendingAttempts.some(
+        (attempt) => attempt.expiresAt && attempt.expiresAt > now,
+      );
+      if (hasActiveUnexpired) {
+        throw new BusinessError(
+          409,
+          "PAYMENT_SESSION_ACTIVE",
+          "A pending payment session already exists.",
+        );
+      }
+
+      if (pendingAttempts.length > 0) {
+        await PaymentModel.updateMany(
+          { requestId: id, customerId, status: "PENDING" },
+          {
+            $set: {
+              status: "FAILED",
+              outcomeDetail: "Expired payment session superseded",
+            },
+          },
+          { session },
+        );
+      }
+
+      const claimed = await CollectionRequestModel.findOneAndUpdate(
+        {
+          _id: id,
+          customerId,
+          requestStatus: "AWAITING_PAYMENT",
+          paymentStatus: { $in: ["UNPAID", "FAILED", "PENDING"] },
+        },
+        { $set: { paymentStatus: "PENDING" } },
+        { new: true, session },
+      ).lean();
+      if (!claimed) {
+        throw new BusinessError(
+          409,
+          "PAYMENT_NOT_ELIGIBLE",
+          "This request is not awaiting a new payment.",
+        );
+      }
+
+      const feeAmount = request.finalFee.toString();
+      const [created] = await PaymentModel.create(
+        [
+          {
+            requestId: id,
+            customerId,
+            transactionId,
+            amount: mongoose.Types.Decimal128.fromString(feeAmount),
+            currency: "BDT",
+            status: "PENDING",
+            expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+          },
+        ],
+        { session },
+      );
+      return {
+        payment: created,
+        amount: feeAmount,
+        customerPhone: request.customerSnapshot.phone,
+      };
+    },
   );
 
-  const amount = request.finalFee.toString();
-  const transactionId = `SW-${Date.now()}-${crypto.randomBytes(5).toString("hex")}`;
-  const payment = await PaymentModel.create({
-    requestId: id,
-    customerId,
-    transactionId,
-    amount: mongoose.Types.Decimal128.fromString(amount),
-    currency: "BDT",
-    status: "PENDING",
-    expiresAt: new Date(Date.now() + 30 * 60 * 1000),
-  });
-  const base = (env.SSLCOMMERZ_BASE_URL ?? "https://sandbox.sslcommerz.com").replace(/\/$/, "");
+  const base = (
+    env.SSLCOMMERZ_BASE_URL ?? "https://sandbox.sslcommerz.com"
+  ).replace(/\/$/, "");
   const body = new URLSearchParams({
     store_id: env.SSLCOMMERZ_STORE_ID!,
     store_passwd: env.SSLCOMMERZ_STORE_PASSWORD!,
     total_amount: amount,
     currency: "BDT",
     tran_id: transactionId,
-    success_url: env.SSLCOMMERZ_SUCCESS_URL ?? `${env.CLIENT_ORIGIN}/dashboard/payments?status=success`,
-    fail_url: env.SSLCOMMERZ_FAIL_URL ?? `${env.CLIENT_ORIGIN}/dashboard/payments?status=failed`,
-    cancel_url: env.SSLCOMMERZ_CANCEL_URL ?? `${env.CLIENT_ORIGIN}/dashboard/payments?status=cancelled`,
+    success_url:
+      env.SSLCOMMERZ_SUCCESS_URL ??
+      `${env.CLIENT_ORIGIN}/dashboard/payments?status=success`,
+    fail_url:
+      env.SSLCOMMERZ_FAIL_URL ??
+      `${env.CLIENT_ORIGIN}/dashboard/payments?status=failed`,
+    cancel_url:
+      env.SSLCOMMERZ_CANCEL_URL ??
+      `${env.CLIENT_ORIGIN}/dashboard/payments?status=cancelled`,
     ipn_url: env.SSLCOMMERZ_IPN_URL ?? "",
     cus_name: "Smart Waste Customer",
     cus_email: "customer@example.invalid",
-    cus_phone: request.customerSnapshot.phone,
+    cus_phone: customerPhone,
     cus_add1: "Bangladesh",
     cus_city: "Dhaka",
     cus_country: "Bangladesh",
   });
+
+  const rollbackFailedInit = async (outcomeDetail: string) => {
+    await withBusinessTransaction(async (session) => {
+      await PaymentModel.updateOne(
+        { _id: payment._id, status: "PENDING" },
+        { $set: { status: "FAILED", outcomeDetail } },
+        { session },
+      );
+      await CollectionRequestModel.updateOne(
+        {
+          _id: id,
+          customerId,
+          requestStatus: "AWAITING_PAYMENT",
+          paymentStatus: "PENDING",
+        },
+        { $set: { paymentStatus: "UNPAID" } },
+        { session },
+      );
+    });
+  };
+
   let provider: Record<string, unknown>;
   try {
-    const response = await fetch(`${base}/gwprocess/v4/api.php`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body });
-    provider = await response.json() as Record<string, unknown>;
+    const response = await fetch(`${base}/gwprocess/v4/api.php`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    });
+    provider = (await response.json()) as Record<string, unknown>;
   } catch {
-    await PaymentModel.updateOne({ _id: payment._id }, { $set: { status: "FAILED", outcomeDetail: "Provider unavailable" } });
-    await CollectionRequestModel.updateOne(
-      { _id: id, customerId, paymentStatus: "PENDING" },
-      { $set: { paymentStatus: "UNPAID" } },
+    await rollbackFailedInit("Provider unavailable");
+    await createNotification({
+      recipientId: customerId,
+      type: "PAYMENT_FAILED",
+      message: "The payment provider is unavailable. You can retry later.",
+      requestId: id,
+    });
+    throw new BusinessError(
+      502,
+      "PAYMENT_PROVIDER_ERROR",
+      "The payment provider could not be reached.",
     );
-    await createNotification({ recipientId: customerId, type: "PAYMENT_FAILED", message: "The payment provider is unavailable. You can retry later.", requestId: id });
-    throw new BusinessError(502, "PAYMENT_PROVIDER_ERROR", "The payment provider could not be reached.");
   }
-  if (!provider?.status || provider.status !== "SUCCESS" || !provider.GatewayPageURL) {
-    await PaymentModel.updateOne({ _id: payment._id }, { $set: { status: "FAILED", outcomeDetail: "Invalid provider response" } });
-    await CollectionRequestModel.updateOne(
-      { _id: id, customerId, paymentStatus: "PENDING" },
-      { $set: { paymentStatus: "UNPAID" } },
+  if (
+    !provider?.status ||
+    provider.status !== "SUCCESS" ||
+    !provider.GatewayPageURL
+  ) {
+    await rollbackFailedInit("Invalid provider response");
+    throw new BusinessError(
+      502,
+      "PAYMENT_PROVIDER_ERROR",
+      "The payment session could not be created.",
     );
-    throw new BusinessError(502, "PAYMENT_PROVIDER_ERROR", "The payment session could not be created.");
   }
-  await PaymentModel.updateOne({ _id: payment._id }, { $set: { redirectUrl: provider.GatewayPageURL } });
-  return { transactionId, redirectUrl: provider.GatewayPageURL, amount: amount, currency: "BDT", expiresAt: payment.expiresAt };
+  await PaymentModel.updateOne(
+    { _id: payment._id, status: "PENDING" },
+    { $set: { redirectUrl: provider.GatewayPageURL } },
+  );
+  return {
+    transactionId,
+    redirectUrl: provider.GatewayPageURL,
+    amount,
+    currency: "BDT",
+    expiresAt: payment.expiresAt,
+  };
 }
 
 export async function listPayments(profileId: string, raw: unknown) {
-  const query = parseInput(z.object({
-    page: z.coerce.number().int().min(1).default(1),
-    limit: z.coerce.number().int().min(1).max(100).default(20),
-    q: z.string().trim().min(1).max(100).optional(),
-    status: z.enum(["PENDING", "PAID", "FAILED", "CANCELLED"]).optional(),
-    sort: z.enum(["createdAt", "amount", "status"]).default("createdAt"),
-    order: z.enum(["asc", "desc"]).default("desc"),
-  }).strict(), raw);
+  const query = parseInput(
+    z
+      .object({
+        page: z.coerce.number().int().min(1).default(1),
+        limit: z.coerce.number().int().min(1).max(100).default(20),
+        q: z.string().trim().min(1).max(100).optional(),
+        status: z.enum(["PENDING", "PAID", "FAILED", "CANCELLED"]).optional(),
+        sort: z.enum(["createdAt", "amount", "status"]).default("createdAt"),
+        order: z.enum(["asc", "desc"]).default("desc"),
+      })
+      .strict(),
+    raw,
+  );
   const filter = { customerId: parseInput(objectIdInput, profileId) };
   if (query.status) Object.assign(filter, { status: query.status });
-  if (query.q) Object.assign(filter, {
-    $or: [
-      { transactionId: new RegExp(query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") },
-      { gatewayReference: new RegExp(query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") },
-    ],
-  });
+  if (query.q) {
+    Object.assign(filter, {
+      $or: [
+        {
+          transactionId: new RegExp(
+            query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+            "i",
+          ),
+        },
+        {
+          gatewayReference: new RegExp(
+            query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+            "i",
+          ),
+        },
+      ],
+    });
+  }
   const [data, total] = await Promise.all([
-    PaymentModel.find(filter).sort({ [query.sort]: query.order === "asc" ? 1 : -1, _id: 1 }).skip((query.page - 1) * query.limit).limit(query.limit).populate("requestId", "requestNumber").lean(),
+    PaymentModel.find(filter)
+      .sort({ [query.sort]: query.order === "asc" ? 1 : -1, _id: 1 })
+      .skip((query.page - 1) * query.limit)
+      .limit(query.limit)
+      .populate("requestId", "requestNumber")
+      .lean(),
     PaymentModel.countDocuments(filter),
   ]);
-  return { data, meta: { page: query.page, limit: query.limit, total, totalPages: Math.ceil(total / query.limit) } };
+  return {
+    data,
+    meta: {
+      page: query.page,
+      limit: query.limit,
+      total,
+      totalPages: Math.ceil(total / query.limit),
+    },
+  };
 }
 
 export async function listAdminPayments(raw: unknown) {
-  const query = parseInput(z.object({
-    page: z.coerce.number().int().min(1).default(1),
-    limit: z.coerce.number().int().min(1).max(100).default(20),
-    q: z.string().trim().min(1).max(100).optional(),
-    status: z.enum(["PENDING", "PAID", "FAILED", "CANCELLED"]).optional(),
-    customerId: objectIdInput.optional(),
-    requestId: objectIdInput.optional(),
-    sort: z.enum(["createdAt", "amount", "status", "verifiedAt"]).default("createdAt"),
-    order: z.enum(["asc", "desc"]).default("desc"),
-  }).strict(), raw);
+  const query = parseInput(
+    z
+      .object({
+        page: z.coerce.number().int().min(1).default(1),
+        limit: z.coerce.number().int().min(1).max(100).default(20),
+        q: z.string().trim().min(1).max(100).optional(),
+        status: z.enum(["PENDING", "PAID", "FAILED", "CANCELLED"]).optional(),
+        customerId: objectIdInput.optional(),
+        requestId: objectIdInput.optional(),
+        sort: z
+          .enum(["createdAt", "amount", "status", "verifiedAt"])
+          .default("createdAt"),
+        order: z.enum(["asc", "desc"]).default("desc"),
+      })
+      .strict(),
+    raw,
+  );
   const filter: Record<string, unknown> = {};
   if (query.status) filter.status = query.status;
   if (query.customerId) filter.customerId = query.customerId;
   if (query.requestId) filter.requestId = query.requestId;
   if (query.q) {
-    const search = new RegExp(query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    const search = new RegExp(
+      query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+      "i",
+    );
     filter.$or = [{ transactionId: search }, { gatewayReference: search }];
   }
   const [data, total] = await Promise.all([
-    PaymentModel.find(filter).sort({ [query.sort]: query.order === "asc" ? 1 : -1, _id: 1 }).skip((query.page - 1) * query.limit).limit(query.limit).populate("requestId", "requestNumber").populate("customerId", "phone isActive").lean(),
+    PaymentModel.find(filter)
+      .sort({ [query.sort]: query.order === "asc" ? 1 : -1, _id: 1 })
+      .skip((query.page - 1) * query.limit)
+      .limit(query.limit)
+      .populate("requestId", "requestNumber")
+      .populate("customerId", "phone isActive")
+      .lean(),
     PaymentModel.countDocuments(filter),
   ]);
-  return { data, meta: { page: query.page, limit: query.limit, total, totalPages: Math.ceil(total / query.limit) } };
+  return {
+    data,
+    meta: {
+      page: query.page,
+      limit: query.limit,
+      total,
+      totalPages: Math.ceil(total / query.limit),
+    },
+  };
 }
 
-export async function processPaymentNotification(raw: unknown, trustedStatusUpdate = false) {
-  const input = z.object({
-    tran_id: z.string().min(1),
-    val_id: z.string().min(1).optional(),
-    status: z.string().optional(),
-  }).passthrough().parse(raw);
-  const payment = await PaymentModel.findOne({ transactionId: input.tran_id }).lean();
-  if (!payment) throw new BusinessError(404, "PAYMENT_ATTEMPT_NOT_FOUND", "Payment attempt was not found.");
-  if (!env.SSLCOMMERZ_STORE_ID || !env.SSLCOMMERZ_STORE_PASSWORD) {
-    throw new BusinessError(503, "PAYMENT_PROVIDER_UNAVAILABLE", "SSLCommerz is not configured.");
-  }
-  if (payment.status === "PAID") return { status: "PAID", transactionId: payment.transactionId };
-  if (input.status === "FAILED") {
-    if (!trustedStatusUpdate) return { status: "PENDING", transactionId: payment.transactionId };
-    await PaymentModel.updateOne({ _id: payment._id }, { $set: { status: "FAILED", outcomeDetail: "Provider reported failure" } });
-    await CollectionRequestModel.updateOne(
-      { _id: payment.requestId, customerId: payment.customerId, paymentStatus: "PENDING" },
-      { $set: { paymentStatus: "UNPAID" } },
+export async function processPaymentNotification(
+  raw: unknown,
+  _trustedStatusUpdate = false,
+) {
+  const input = z
+    .object({
+      tran_id: z.string().min(1),
+      val_id: z.string().min(1).optional(),
+      status: z.string().optional(),
+    })
+    .passthrough()
+    .parse(raw);
+
+  const initialPayment = await PaymentModel.findOne({
+    transactionId: input.tran_id,
+  }).lean();
+  if (!initialPayment) {
+    throw new BusinessError(
+      404,
+      "PAYMENT_ATTEMPT_NOT_FOUND",
+      "Payment attempt was not found.",
     );
-    await createNotification({ recipientId: payment.customerId, type: "PAYMENT_FAILED", message: "Your payment failed. You can retry when the request is eligible.", requestId: payment.requestId });
-    return { status: "FAILED", transactionId: payment.transactionId };
   }
-  if (input.status === "CANCELLED") {
-    if (!trustedStatusUpdate) return { status: "PENDING", transactionId: payment.transactionId };
-    await PaymentModel.updateOne({ _id: payment._id }, { $set: { status: "CANCELLED", outcomeDetail: "Provider reported cancellation" } });
-    await CollectionRequestModel.updateOne(
-      { _id: payment.requestId, customerId: payment.customerId, paymentStatus: "PENDING" },
-      { $set: { paymentStatus: "UNPAID" } },
+  configured();
+
+  if (initialPayment.status === "PAID") {
+    return { status: "PAID", transactionId: initialPayment.transactionId };
+  }
+
+  if (input.status === "FAILED" || input.status === "CANCELLED") {
+    if (initialPayment.status !== "PENDING") {
+      return {
+        status: initialPayment.status,
+        transactionId: initialPayment.transactionId,
+      };
+    }
+    const verifiedEntries = await queryTransactionByTranId(
+      initialPayment.transactionId,
     );
-    await createNotification({ recipientId: payment.customerId, type: "PAYMENT_FAILED", message: "Your payment was cancelled. You can retry when the request is eligible.", requestId: payment.requestId });
-    return { status: "CANCELLED", transactionId: payment.transactionId };
+    const statuses = verifiedEntries.map((entry) =>
+      String(entry?.status ?? "").toUpperCase(),
+    );
+    const hasBlockingStatus = statuses.some((s) =>
+      ["VALID", "VALIDATED", "PENDING", "PROCESSING", "UNATTEMPTED"].includes(s),
+    );
+    const providerConfirmedCancelled =
+      input.status === "CANCELLED" && statuses.includes("CANCELLED");
+    const providerConfirmedFailed = statuses.includes("FAILED");
+
+    if (
+      hasBlockingStatus ||
+      (input.status === "FAILED" && !providerConfirmedFailed) ||
+      (input.status === "CANCELLED" &&
+        !providerConfirmedCancelled &&
+        !providerConfirmedFailed)
+    ) {
+      throw new BusinessError(
+        422,
+        "PAYMENT_VALIDATION_FAILED",
+        "The provider transaction status did not confirm this callback.",
+      );
+    }
+
+    const resolvedAttemptStatus = providerConfirmedCancelled
+      ? ("CANCELLED" as const)
+      : ("FAILED" as const);
+    const resolvedRequestPaymentStatus = providerConfirmedCancelled
+      ? ("UNPAID" as const)
+      : ("FAILED" as const);
+    const resolvedOutcomeDetail = providerConfirmedCancelled
+      ? "Provider verified cancellation"
+      : input.status === "CANCELLED"
+        ? "Provider confirmed unsuccessful attempt after cancel callback"
+        : "Provider verified failure";
+
+    const result = await withBusinessTransaction(async (session) => {
+      const current = await PaymentModel.findById(initialPayment._id)
+        .session(session)
+        .lean();
+      if (!current) {
+        throw new BusinessError(
+          404,
+          "PAYMENT_ATTEMPT_NOT_FOUND",
+          "Payment attempt was not found.",
+        );
+      }
+      if (current.status !== "PENDING") {
+        return {
+          status: current.status,
+          transactionId: current.transactionId,
+          notified: false,
+        };
+      }
+      const updated = await PaymentModel.findOneAndUpdate(
+        { _id: current._id, status: "PENDING" },
+        {
+          $set: {
+            status: resolvedAttemptStatus,
+            outcomeDetail: resolvedOutcomeDetail,
+          },
+        },
+        { new: true, session },
+      ).lean();
+      if (!updated) {
+        const latest = await PaymentModel.findById(current._id)
+          .session(session)
+          .lean();
+        return {
+          status: latest?.status ?? current.status,
+          transactionId: current.transactionId,
+          notified: false,
+        };
+      }
+      const otherActivePending = await PaymentModel.exists({
+        requestId: current.requestId,
+        status: "PENDING",
+      }).session(session);
+      if (!otherActivePending) {
+        await CollectionRequestModel.updateOne(
+          {
+            _id: current.requestId,
+            customerId: current.customerId,
+            requestStatus: "AWAITING_PAYMENT",
+            paymentStatus: "PENDING",
+          },
+          {
+            $set: {
+              paymentStatus: resolvedRequestPaymentStatus,
+            },
+          },
+          { session },
+        );
+      }
+      return {
+        status: resolvedAttemptStatus,
+        transactionId: current.transactionId,
+        notified: true,
+      };
+    });
+
+    if (result.notified) {
+      await createNotification({
+        recipientId: initialPayment.customerId,
+        type: "PAYMENT_FAILED",
+        message:
+          resolvedAttemptStatus === "FAILED"
+            ? "Your payment did not complete. You can retry when the request is eligible."
+            : "Your payment was cancelled. You can retry when the request is eligible.",
+        requestId: initialPayment.requestId,
+      });
+    }
+    return { status: result.status, transactionId: result.transactionId };
   }
-  if (!input.val_id) throw new BusinessError(422, "PAYMENT_VALIDATION_FAILED", "No validation transaction ID was provided.");
-  const base = (env.SSLCOMMERZ_BASE_URL ?? "https://sandbox.sslcommerz.com").replace(/\/$/, "");
+
+  if (initialPayment.status !== "PENDING") {
+    throw new BusinessError(
+      409,
+      "PAYMENT_STATE_CONFLICT",
+      "This payment attempt is no longer pending.",
+    );
+  }
+  if (!input.val_id) {
+    throw new BusinessError(
+      422,
+      "PAYMENT_VALIDATION_FAILED",
+      "No validation transaction ID was provided.",
+    );
+  }
+
+  const base = (
+    env.SSLCOMMERZ_BASE_URL ?? "https://sandbox.sslcommerz.com"
+  ).replace(/\/$/, "");
   const params = new URLSearchParams({
     val_id: input.val_id,
-    store_id: env.SSLCOMMERZ_STORE_ID,
-    store_passwd: env.SSLCOMMERZ_STORE_PASSWORD,
+    store_id: env.SSLCOMMERZ_STORE_ID!,
+    store_passwd: env.SSLCOMMERZ_STORE_PASSWORD!,
     v: "1",
     format: "json",
   });
   let validation: Record<string, unknown>;
   try {
-    const response = await fetch(`${base}/validator/api/validationserverAPI.php?${params}`);
-    validation = await response.json() as Record<string, unknown>;
+    const response = await fetch(
+      `${base}/validator/api/validationserverAPI.php?${params}`,
+    );
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    validation = (await response.json()) as Record<string, unknown>;
   } catch {
-    throw new BusinessError(502, "PAYMENT_PROVIDER_ERROR", "Provider validation could not be completed.");
+    throw new BusinessError(
+      502,
+      "PAYMENT_PROVIDER_ERROR",
+      "Provider validation could not be completed.",
+    );
   }
-  const normalizedAmount = (value: unknown) => {
-    if (typeof value !== "string" && typeof value !== "number") return null;
-    const text = String(value).trim();
-    if (!/^\d+(?:\.\d{1,2})?$/.test(text)) return null;
-    const [whole, fraction = ""] = text.split(".");
-    return `${whole}.${fraction.padEnd(2, "0")}`;
-  };
-  if (validation.status !== "VALID" || validation.tran_id !== payment.transactionId ||
-      (validation.risk_level !== undefined && validation.risk_level !== null && String(validation.risk_level).trim() !== "" && String(validation.risk_level).trim() !== "0") ||
-      validation.currency !== "BDT" || normalizedAmount(validation.amount) !== normalizedAmount(payment.amount.toString())) {
-    await PaymentModel.updateOne({ _id: payment._id }, { $set: { status: "FAILED", outcomeDetail: "Validation mismatch" } });
-    throw new BusinessError(422, "PAYMENT_VALIDATION_FAILED", "The provider validation did not match the payment.");
+
+  const isValidSuccess =
+    (validation.status === "VALID" || validation.status === "VALIDATED") &&
+    validation.tran_id === initialPayment.transactionId &&
+    (validation.risk_level === undefined ||
+      validation.risk_level === null ||
+      String(validation.risk_level).trim() === "" ||
+      String(validation.risk_level).trim() === "0") &&
+    validation.currency === "BDT" &&
+    normalizedAmount(validation.amount) ===
+      normalizedAmount(initialPayment.amount.toString());
+
+  if (!isValidSuccess) {
+    await withBusinessTransaction(async (session) => {
+      const updated = await PaymentModel.findOneAndUpdate(
+        { _id: initialPayment._id, status: "PENDING" },
+        { $set: { status: "FAILED", outcomeDetail: "Validation mismatch" } },
+        { new: true, session },
+      ).lean();
+      if (updated) {
+        await CollectionRequestModel.updateOne(
+          {
+            _id: initialPayment.requestId,
+            customerId: initialPayment.customerId,
+            requestStatus: "AWAITING_PAYMENT",
+            paymentStatus: "PENDING",
+          },
+          { $set: { paymentStatus: "FAILED" } },
+          { session },
+        );
+      }
+    });
+    throw new BusinessError(
+      422,
+      "PAYMENT_VALIDATION_FAILED",
+      "The provider validation did not match the payment.",
+    );
   }
-  const saved = await PaymentModel.findOneAndUpdate(
-    { _id: payment._id, status: "PENDING" },
-    { $set: { status: "PAID", gatewayReference: validation.bank_tran_id ?? validation.tran_id, valId: input.val_id, method: validation.card_type, riskLevel: validation.risk_level, verifiedAt: new Date() } },
-    { new: true },
-  ).lean();
-  if (!saved) return { status: "PAID", transactionId: payment.transactionId };
-  const requestUpdate = await CollectionRequestModel.findOneAndUpdate(
-    { _id: payment.requestId, customerId: payment.customerId, requestStatus: "AWAITING_PAYMENT", paymentStatus: "PENDING" },
-    { $set: { paymentStatus: "PAID", requestStatus: "PAID" }, $push: { statusHistory: { status: "PAID", at: new Date() } } },
-    { new: true },
-  ).lean();
-  if (requestUpdate) {
+
+  const txResult = await withBusinessTransaction(async (session) => {
+    const current = await PaymentModel.findById(initialPayment._id)
+      .session(session)
+      .lean();
+    if (!current) {
+      throw new BusinessError(
+        404,
+        "PAYMENT_ATTEMPT_NOT_FOUND",
+        "Payment attempt was not found.",
+      );
+    }
+    if (current.status === "PAID") {
+      return {
+        status: "PAID" as const,
+        transactionId: current.transactionId,
+        completedNow: false,
+      };
+    }
+    if (current.status !== "PENDING") {
+      throw new BusinessError(
+        409,
+        "PAYMENT_STATE_CONFLICT",
+        "This payment attempt is no longer pending.",
+      );
+    }
+
+    let saved;
+    try {
+      saved = await PaymentModel.findOneAndUpdate(
+        { _id: current._id, status: "PENDING" },
+        {
+          $set: {
+            status: "PAID",
+            gatewayReference: validation.bank_tran_id ?? validation.tran_id,
+            valId: input.val_id,
+            method: validation.card_type,
+            riskLevel: validation.risk_level,
+            verifiedAt: new Date(),
+          },
+        },
+        { new: true, session },
+      ).lean();
+    } catch (error) {
+      if (
+        error instanceof mongoose.mongo.MongoServerError &&
+        error.code === 11000
+      ) {
+        throw new BusinessError(
+          409,
+          "PAYMENT_ALREADY_COMPLETED",
+          "A successful payment already exists for this request.",
+        );
+      }
+      throw error;
+    }
+
+    if (!saved) {
+      const latest = await PaymentModel.findById(current._id)
+        .session(session)
+        .lean();
+      if (latest?.status === "PAID") {
+        return {
+          status: "PAID" as const,
+          transactionId: current.transactionId,
+          completedNow: false,
+        };
+      }
+      throw new BusinessError(
+        409,
+        "PAYMENT_STATE_CONFLICT",
+        "This payment attempt is no longer pending.",
+      );
+    }
+
+    const requestUpdate = await CollectionRequestModel.findOneAndUpdate(
+      {
+        _id: current.requestId,
+        customerId: current.customerId,
+        requestStatus: "AWAITING_PAYMENT",
+        paymentStatus: { $in: ["UNPAID", "PENDING", "FAILED"] },
+      },
+      {
+        $set: { paymentStatus: "PAID", requestStatus: "PAID" },
+        $push: { statusHistory: { status: "PAID", at: new Date() } },
+      },
+      { new: true, session },
+    ).lean();
+    if (!requestUpdate) {
+      throw new BusinessError(
+        409,
+        "PAYMENT_STATE_CONFLICT",
+        "Collection request is not eligible for payment completion.",
+      );
+    }
+
+    return {
+      status: "PAID" as const,
+      transactionId: current.transactionId,
+      completedNow: true,
+    };
+  });
+
+  if (txResult.completedNow) {
     await createNotification({
-      recipientId: payment.customerId,
+      recipientId: initialPayment.customerId,
       type: "PAYMENT_COMPLETED",
       message: "Your payment was verified successfully.",
-      requestId: payment.requestId,
+      requestId: initialPayment.requestId,
     });
   }
-  return { status: "PAID", transactionId: payment.transactionId };
+
+  return { status: txResult.status, transactionId: txResult.transactionId };
 }
