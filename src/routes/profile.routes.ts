@@ -29,30 +29,48 @@ profileRouter.get("/", requireProfile, (request, response) => {
 profileRouter.post("/", async (request, response) => {
   const identity = getIdentity(request);
   const { phone } = parseInput(customerProfileInput, request.body);
-  const profile = await UserProfileModel.findOneAndUpdate(
-    { identityId: identity.identityId },
+
+  let profile = await UserProfileModel.findOneAndUpdate(
     {
-      $setOnInsert: {
-        identityId: identity.identityId,
-        role: "CUSTOMER",
-        phone,
-        isActive: true,
-      },
+      identityId: identity.identityId,
+      role: "CUSTOMER",
+      isActive: true,
+      $or: [{ phone: null }, { phone: { $exists: false } }, { phone: "" }],
     },
-    { upsert: true, new: true, runValidators: true },
+    { $set: { phone } },
+    { new: true, runValidators: true },
   ).lean();
 
   if (!profile) {
-    throw new Error("Customer profile provisioning did not return a profile.");
-  }
-  if (profile.role !== "CUSTOMER") {
-    response.status(409).json({
-      error: {
-        code: "PROFILE_ALREADY_EXISTS",
-        message: "This account already has an application profile.",
+    const existing = await UserProfileModel.findOne({
+      identityId: identity.identityId,
+    }).lean();
+    if (existing) {
+      response.status(409).json({
+        error: {
+          code: "PROFILE_ALREADY_EXISTS",
+          message: "This account already has an application profile.",
+        },
+      });
+      return;
+    }
+
+    profile = await UserProfileModel.findOneAndUpdate(
+      { identityId: identity.identityId },
+      {
+        $setOnInsert: {
+          identityId: identity.identityId,
+          role: "CUSTOMER",
+          phone,
+          isActive: true,
+        },
       },
-    });
-    return;
+      { upsert: true, new: true, runValidators: true },
+    ).lean();
+  }
+
+  if (!profile) {
+    throw new Error("Customer profile provisioning did not return a profile.");
   }
 
   response.status(201).json({

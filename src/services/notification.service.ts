@@ -1,7 +1,12 @@
+import mongoose from "mongoose";
 import { z } from "zod";
 import { NotificationModel } from "../models/index.js";
 import { objectIdInput, parseInput } from "../validators/master-data.js";
 import type { NotificationType } from "../models/shared.js";
+
+function normalizeObjectIdInput(value: unknown): unknown {
+  return value instanceof mongoose.Types.ObjectId ? String(value) : value;
+}
 
 export async function createNotification(input: {
   recipientId: unknown;
@@ -10,12 +15,19 @@ export async function createNotification(input: {
   requestId?: unknown;
   dedupeKey?: string;
 }) {
-  const recipientId = parseInput(objectIdInput, input.recipientId);
-  const query = input.requestId
+  const recipientId = parseInput(
+    objectIdInput,
+    normalizeObjectIdInput(input.recipientId),
+  );
+  const requestId =
+    input.requestId !== undefined
+      ? parseInput(objectIdInput, normalizeObjectIdInput(input.requestId))
+      : undefined;
+  const query = requestId
     ? {
         recipientId,
         type: input.type,
-        requestId: parseInput(objectIdInput, input.requestId),
+        requestId,
       }
     : { recipientId, type: input.type, message: input.message };
   if (!input.dedupeKey) {
@@ -24,9 +36,7 @@ export async function createNotification(input: {
         recipientId,
         type: input.type,
         message: input.message,
-        ...(input.requestId
-          ? { requestId: parseInput(objectIdInput, input.requestId) }
-          : {}),
+        ...(requestId ? { requestId } : {}),
         readAt: null,
       },
     }, { upsert: true });
