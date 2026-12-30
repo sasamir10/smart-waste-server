@@ -14,5 +14,5 @@ apiRouter.use("/v1/categories", categoriesRouter);
 apiRouter.use("/v1/me/profile", profileRouter);
 apiRouter.use("/v1/admin", adminRouter);
 apiRouter.use("/v1/operator", operatorRouter);
-apiRouter.use("/v1", customerRouter);
 apiRouter.use(phase7Router);
+apiRouter.use("/v1", customerRouter);

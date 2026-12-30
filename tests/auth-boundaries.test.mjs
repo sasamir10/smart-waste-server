@@ -71,6 +71,11 @@ test("all protected route groups reject requests without a bearer token", async 
     getResponse(`${baseUrl}/me/requests`),
     getResponse(`${baseUrl}/admin/categories`),
     getResponse(`${baseUrl}/admin/requests`),
+    getResponse(
+      `${baseUrl}/admin/requests/507f1f77bcf86cd799439011/recycling/complete`,
+      "POST",
+      {},
+    ),
     getResponse(`${baseUrl}/operator/requests`),
     getResponse(`${baseUrl}/requests`, "POST", {}),
     getResponse(`${baseUrl}/me/profile`, "POST", {

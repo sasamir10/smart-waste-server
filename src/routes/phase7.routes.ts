@@ -45,11 +45,16 @@ phase7Router.post("/v1/admin/recycling/:id/process", async (req, res) => {
   await createNotification({ recipientId: result.operatorId, type: "RECYCLING_PROCESSED", message: "A recycling record was processed.", requestId: result.requestId });
   res.json({ data: toApiValue(result) });
 });
-phase7Router.post("/v1/admin/requests/:id/recycling/complete", async (req, res) => {
-  const result = await completeRecyclingRequest(req.params.id);
-  await createNotification({ recipientId: result.customerId, type: "RECYCLING_COMPLETED", message: "Recycling processing is complete.", requestId: result._id });
-  res.json({ data: toApiValue(result) });
-});
+phase7Router.post(
+  "/v1/admin/requests/:id/recycling/complete",
+  authenticateIdentity,
+  requireRole("ADMIN"),
+  async (req, res) => {
+    const result = await completeRecyclingRequest(req.params.id);
+    await createNotification({ recipientId: result.customerId, type: "RECYCLING_COMPLETED", message: "Recycling processing is complete.", requestId: result._id });
+    res.json({ data: toApiValue(result) });
+  },
+);
 
 phase7Router.get("/v1/admin/payments", authenticateIdentity, requireRole("ADMIN"), async (req, res) => {
   res.json(toApiValue(await listAdminPayments(req.query)));
