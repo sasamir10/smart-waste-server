@@ -311,7 +311,7 @@ export async function listPayments(profileId: string, raw: unknown) {
       .sort({ [query.sort]: query.order === "asc" ? 1 : -1, _id: 1 })
       .skip((query.page - 1) * query.limit)
       .limit(query.limit)
-      .populate("requestId", "requestNumber")
+      .populate("requestId", "requestNumber createdAt")
       .lean(),
     PaymentModel.countDocuments(filter),
   ]);
