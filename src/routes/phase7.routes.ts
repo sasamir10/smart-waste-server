@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { authenticateIdentity, requireRole } from "../middleware/authenticate.js";
+import { authenticateIdentity, requireProfile, requireRole } from "../middleware/authenticate.js";
 import { getProfileId, getRequestId, toApiValue } from "./route-utils.js";
 import { createRecyclingRecord, listRecyclingRecords, updatePendingRecyclingRecord, processRecyclingRecord, completeRecyclingRequest } from "../services/recycling.service.js";
 import { getRecyclingSummary } from "../services/recycling-summary.service.js";
@@ -74,7 +74,7 @@ phase7Router.post("/v1/me/notifications/:id/read", authenticateIdentity, async (
 });
 
 phase7Router.post("/v1/assistant/waste", authenticateIdentity, async (req, res) => res.json({ data: await askGemini(getProfileId(req), req.body) }));
-phase7Router.post("/v1/uploads", authenticateIdentity, async (req, res) => {
+phase7Router.post("/v1/uploads", authenticateIdentity, requireProfile, async (req, res) => {
   const role = req.identity!.profile!.role;
   res.status(201).json({ data: await uploadImage(getProfileId(req), role, req.body) });
 });

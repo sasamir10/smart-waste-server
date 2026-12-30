@@ -135,13 +135,17 @@ test("customer and operator mutations enforce resource ownership", async (t) => 
     () => ({ lean: async () => current }),
   );
 
+  const futureDate = new Date(Date.now() + 2 * 86400000)
+    .toISOString()
+    .slice(0, 10);
+
   await assert.rejects(
     cancelOwnedCustomerRequest(String(current._id), current.__v, String(id())),
     (error) => error.code === "NOT_FOUND",
   );
   await assert.rejects(
     scheduleAssignedRequest(String(current._id), current.__v, String(id()), {
-      date: "2026-12-30",
+      date: futureDate,
       slot: "MORNING",
     }),
     (error) => error.code === "NOT_FOUND",
@@ -164,7 +168,7 @@ test("customer and operator mutations enforce resource ownership", async (t) => 
     String(current._id),
     current.__v,
     String(operatorA),
-    { date: "2026-12-30", slot: "MORNING" },
+    { date: futureDate, slot: "MORNING" },
   );
   assert.equal(update.mock.calls[0].arguments[0].operatorId, operatorA);
 
@@ -174,7 +178,7 @@ test("customer and operator mutations enforce resource ownership", async (t) => 
       String(current._id),
       current.__v,
       String(operatorA),
-      { date: "2026-12-30", slot: "MORNING" },
+      { date: futureDate, slot: "MORNING" },
     ),
     (error) => error.code === "NOT_FOUND",
   );

@@ -13,6 +13,7 @@ import {
 } from "../services/request-operations.service.js";
 import { createCollectionRequest } from "../services/collection-request.service.js";
 import { listAreas } from "../services/master-data.service.js";
+import { listRequestRecyclingRecords } from "../services/recycling.service.js";
 import { BusinessError } from "../errors/business-error.js";
 import {
   getExpectedVersion,
@@ -86,7 +87,8 @@ customerRouter.get("/requests/:id", async (request, response) => {
   if (!resource) {
     throw new BusinessError(404, "NOT_FOUND", "Request was not found.");
   }
-  response.json({ data: toApiValue(resource) });
+  const recyclingRecords = await listRequestRecyclingRecords(resource._id);
+  response.json({ data: toApiValue({ ...resource, recyclingRecords }) });
 });
 
 customerRouter.post("/requests/:id/cancel", async (request, response) => {

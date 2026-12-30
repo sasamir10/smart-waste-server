@@ -1,6 +1,7 @@
 import mongoose, { type ClientSession } from "mongoose";
 import { BusinessError } from "../errors/business-error.js";
 import {
+  CollectionRequestModel,
   RECYCLING_STATUSES,
   RecyclingCenterModel,
   RecyclingRecordModel,
@@ -12,6 +13,7 @@ import {
   planRecyclingCompletion,
   planRecyclingProcessing,
   planRecyclingRecord,
+  requirePaid,
 } from "./recycling-workflow.js";
 import { z } from "zod";
 
@@ -123,6 +125,8 @@ export async function processRecyclingRecord(
   const request = parseInput(objectIdInput, requestId);
   const id = parseInput(objectIdInput, recordId);
   return withBusinessTransaction(async (session) => {
+    const parentRequest = await readRequest(request, session);
+    requirePaid(parentRequest);
     const record = await RecyclingRecordModel.findOne({
       _id: id,
       requestId: request,
@@ -213,6 +217,100 @@ export async function updatePendingRecyclingRecord(
       );
     return saved;
   });
+}
+
+export async function assertAssignedOperatorRequest(
+  requestId: unknown,
+  operatorProfileId: string,
+) {
+  const id = parseInput(objectIdInput, requestId);
+  const operatorId = parseInput(objectIdInput, operatorProfileId);
+  const resource = await CollectionRequestModel.findById(id)
+    .select("_id operatorId")
+    .lean();
+  if (!resource) {
+    throw new BusinessError(404, "NOT_FOUND", "Request was not found.");
+  }
+  if (!resource.operatorId || String(resource.operatorId) !== operatorId) {
+    throw new BusinessError(
+      403,
+      "FORBIDDEN",
+      "You are not allowed to perform this operation.",
+    );
+  }
+}
+
+export async function listRequestRecyclingRecords(requestId: unknown) {
+  const id = parseInput(
+    objectIdInput,
+    requestId instanceof mongoose.Types.ObjectId ? String(requestId) : requestId,
+  );
+  return RecyclingRecordModel.find({ requestId: id })
+    .sort({ createdAt: 1, _id: 1 })
+    .populate("centerId", "name isActive")
+    .lean();
+}
+
+const operatorRecyclingQuery = z
+  .object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+    requestStatus: z.enum(["PAID", "COMPLETED"]).optional(),
+    q: z.string().trim().min(1).max(100).optional(),
+  })
+  .strict();
+
+export async function listOperatorRecyclingRequests(
+  operatorProfileId: string,
+  raw: unknown,
+) {
+  const operatorId = parseInput(objectIdInput, operatorProfileId);
+  const query = parseInput(operatorRecyclingQuery, raw);
+  const filter: Record<string, unknown> = {
+    operatorId,
+    paymentStatus: "PAID",
+    requestStatus: query.requestStatus ?? { $in: ["PAID", "COMPLETED"] },
+  };
+  if (query.q) {
+    filter.requestNumber = new RegExp(
+      query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+      "i",
+    );
+  }
+  const [requests, total] = await Promise.all([
+    CollectionRequestModel.find(filter)
+      .sort({ updatedAt: -1, _id: -1 })
+      .skip((query.page - 1) * query.limit)
+      .limit(query.limit)
+      .lean(),
+    CollectionRequestModel.countDocuments(filter),
+  ]);
+  const requestIds = requests.map((item) => item._id);
+  const records = requestIds.length
+    ? await RecyclingRecordModel.find({ requestId: { $in: requestIds } })
+        .sort({ createdAt: 1, _id: 1 })
+        .populate("centerId", "name isActive")
+        .lean()
+    : [];
+  const byRequest = new Map<string, typeof records>();
+  for (const record of records) {
+    const key = String(record.requestId);
+    const list = byRequest.get(key) ?? [];
+    list.push(record);
+    byRequest.set(key, list);
+  }
+  return {
+    data: requests.map((item) => ({
+      ...item,
+      recyclingRecords: byRequest.get(String(item._id)) ?? [],
+    })),
+    meta: {
+      page: query.page,
+      limit: query.limit,
+      total,
+      totalPages: Math.ceil(total / query.limit),
+    },
+  };
 }
 
 export async function completeRecyclingRequest(requestId: unknown) {

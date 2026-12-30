@@ -45,7 +45,7 @@ function grams(value: mongoose.Types.Decimal128 | null | undefined): bigint {
   return result;
 }
 
-function requirePaid(request: CollectionRequest) {
+export function requirePaid(request: CollectionRequest) {
   if (request.requestStatus !== "PAID" || request.paymentStatus !== "PAID") {
     conflict("Recycling requires a paid collection request.");
   }

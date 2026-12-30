@@ -19,6 +19,7 @@ import {
   reassignRequest,
   rejectRequest,
 } from "../services/admin-requests.service.js";
+import { listRequestRecyclingRecords } from "../services/recycling.service.js";
 import {
   createArea,
   createCategory,
@@ -151,7 +152,8 @@ adminRouter.get("/requests", async (request, response) => {
 });
 adminRouter.get("/requests/:id", async (request, response) => {
   const resource = await getAdminRequest(request.params.id);
-  response.json({ data: toApiValue(resource) });
+  const recyclingRecords = await listRequestRecyclingRecords(resource._id);
+  response.json({ data: toApiValue({ ...resource, recyclingRecords }) });
 });
 adminRouter.post("/requests/:id/approve", async (request, response) => {
   const { version, body } = actionInput(request);

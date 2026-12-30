@@ -55,7 +55,25 @@ export async function uploadImage(profileId: string, role: string, raw: unknown)
     const request = await CollectionRequestModel.findOne({ _id: input.recordId, customerId: profileId }).lean();
     if (!request) throw new BusinessError(403, "FORBIDDEN", "This request is not yours.");
   } else if (input.purpose === "RECYCLING_EVIDENCE") {
-    if (role !== "ADMIN" || !input.recordId) throw new BusinessError(403, "FORBIDDEN", "Recycling evidence requires an Admin and record ID.");
+    if ((role !== "ADMIN" && role !== "OPERATOR") || !input.recordId) {
+      throw new BusinessError(403, "FORBIDDEN", "Recycling evidence requires an authorized Admin or assigned Operator and record ID.");
+    }
+    const record = await RecyclingRecordModel.findById(input.recordId).select("requestId").lean();
+    if (!record) {
+      throw new BusinessError(404, "NOT_FOUND", "Recycling record was not found.");
+    }
+    const parentRequest = await CollectionRequestModel.findById(record.requestId)
+      .select("operatorId requestStatus paymentStatus")
+      .lean();
+    if (!parentRequest) {
+      throw new BusinessError(404, "NOT_FOUND", "Collection request was not found.");
+    }
+    if (role === "OPERATOR" && String(parentRequest.operatorId) !== profileId) {
+      throw new BusinessError(403, "FORBIDDEN", "This recycling record is not assigned to you.");
+    }
+    if (parentRequest.requestStatus !== "PAID" || parentRequest.paymentStatus !== "PAID") {
+      throw new BusinessError(409, "RECYCLING_STATE_CONFLICT", "Recycling evidence can only be uploaded for paid, active recycling requests.");
+    }
   }
   const bytes = Buffer.from(input.base64, "base64");
   if (bytes.length > 5 * 1024 * 1024) throw new BusinessError(413, "FILE_TOO_LARGE", "Image must be no larger than 5 MB.");

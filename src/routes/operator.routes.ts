@@ -12,6 +12,16 @@ import {
   recordAssignedCollection,
   scheduleAssignedRequest,
 } from "../services/request-operations.service.js";
+import { listCenters } from "../services/master-data.service.js";
+import {
+  assertAssignedOperatorRequest,
+  completeRecyclingRequest,
+  createRecyclingRecord,
+  listOperatorRecyclingRequests,
+  listRequestRecyclingRecords,
+  processRecyclingRecord,
+  updatePendingRecyclingRecord,
+} from "../services/recycling.service.js";
 import {
   getExpectedVersion,
   getProfileId,
@@ -96,3 +106,89 @@ operatorRouter.post("/requests/:id/collection", async (request, response) => {
   await createNotification({ recipientId: result.customerId, type: "REQUEST_COLLECTED", message: "Collection completed and your final fee is available.", requestId: result._id });
   response.json({ data: toApiValue(result) });
 });
+
+operatorRouter.get("/recycling-centers", async (request, response) => {
+  response.json(
+    toApiValue(
+      await listCenters({
+        ...request.query,
+        isActive: "true",
+      }),
+    ),
+  );
+});
+
+operatorRouter.get("/recycling", async (request, response) => {
+  response.json(
+    toApiValue(
+      await listOperatorRecyclingRequests(
+        getProfileId(request),
+        request.query,
+      ),
+    ),
+  );
+});
+
+operatorRouter.get("/requests/:id/recycling", async (request, response) => {
+  const requestId = getRequestId(request);
+  await assertAssignedOperatorRequest(requestId, getProfileId(request));
+  response.json({
+    data: toApiValue(await listRequestRecyclingRecords(requestId)),
+  });
+});
+
+operatorRouter.post("/requests/:id/recycling", async (request, response) => {
+  const requestId = getRequestId(request);
+  await assertAssignedOperatorRequest(requestId, getProfileId(request));
+  const result = await createRecyclingRecord(requestId, request.body);
+  response.status(201).json({ data: toApiValue(result) });
+});
+
+operatorRouter.patch(
+  "/requests/:id/recycling/:recordId",
+  async (request, response) => {
+    const requestId = getRequestId(request);
+    await assertAssignedOperatorRequest(requestId, getProfileId(request));
+    const result = await updatePendingRecyclingRecord(
+      requestId,
+      request.params.recordId,
+      request.body,
+    );
+    response.json({ data: toApiValue(result) });
+  },
+);
+
+operatorRouter.post(
+  "/requests/:id/recycling/:recordId/process",
+  async (request, response) => {
+    const requestId = getRequestId(request);
+    await assertAssignedOperatorRequest(requestId, getProfileId(request));
+    const result = await processRecyclingRecord(
+      requestId,
+      request.params.recordId,
+    );
+    await createNotification({
+      recipientId: getProfileId(request),
+      type: "RECYCLING_PROCESSED",
+      message: "A recycling record was processed.",
+      requestId: result.requestId,
+    });
+    response.json({ data: toApiValue(result) });
+  },
+);
+
+operatorRouter.post(
+  "/requests/:id/recycling/complete",
+  async (request, response) => {
+    const requestId = getRequestId(request);
+    await assertAssignedOperatorRequest(requestId, getProfileId(request));
+    const result = await completeRecyclingRequest(requestId);
+    await createNotification({
+      recipientId: result.customerId,
+      type: "RECYCLING_COMPLETED",
+      message: "Recycling processing is complete.",
+      requestId: result._id,
+    });
+    response.json({ data: toApiValue(result) });
+  },
+);
