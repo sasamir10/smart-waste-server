@@ -18,6 +18,14 @@ Create the three Better Auth identities through the normal email/password sign-u
 
 Run `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`. Tests compile the server before running. After building, `npm start` runs the compiled application.
 
+## Render deployment
+
+When deploying with `NODE_ENV=production`, `npm install` and `npm ci` omit `devDependencies` (including `typescript`, `@types/express`, `@types/cors`, and `@types/node`) unless `--include=dev` is passed.
+
+- **Root Directory**: `smart-waste-server`
+- **Build Command**: `npm ci --include=dev && npm run build`
+- **Start Command**: `npm start` (ensure `npm run auth:ensure-profile-index` has been run against the target MongoDB database before first start)
+
 ## Platform reporting
 
 `GET /api/v1/admin/analytics` accepts optional inclusive `from` and `to` calendar dates in `YYYY-MM-DD` format. The default is the most recent 365 days and the maximum is 366 days. Dates use Asia/Dhaka.
