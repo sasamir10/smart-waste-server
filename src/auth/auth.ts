@@ -80,7 +80,7 @@ function createAuth() {
     rateLimit: {
       enabled: env.NODE_ENV !== "test",
       window: 60,
-      max: 30,
+      max: 120,
       customRules: {
         "/sign-in/email": { window: 60, max: 5 },
         "/sign-up/email": { window: 3600, max: 10 },

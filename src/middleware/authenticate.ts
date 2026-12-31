@@ -119,6 +119,16 @@ export async function authenticateIdentity(
     name = typeof payload.name === "string" ? payload.name : null;
     email = typeof payload.email === "string" ? payload.email : null;
   } catch (error) {
+    if (error instanceof joseErrors.JWKSTimeout) {
+      next(
+        new BusinessError(
+          503,
+          "AUTH_UNAVAILABLE",
+          "Authentication verification timed out.",
+        ),
+      );
+      return;
+    }
     if (error instanceof joseErrors.JOSEError) {
       next(unauthorized());
       return;
