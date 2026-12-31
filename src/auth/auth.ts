@@ -1,9 +1,18 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { betterAuth } from "better-auth";
 import { jwt } from "better-auth/plugins";
 import { env } from "../config/env.js";
 import { getAuthDatabase } from "./database.js";
 import { UserProfileModel } from "../models/index.js";
+
+const skipAutoCustomerProfileStorage = new AsyncLocalStorage<boolean>();
+
+export function runWithoutAutoCustomerProfile<T>(
+  fn: () => Promise<T>,
+): Promise<T> {
+  return skipAutoCustomerProfileStorage.run(true, fn);
+}
 
 function createAuth() {
   if (!env.BETTER_AUTH_SECRET || !env.BETTER_AUTH_URL) {
@@ -49,6 +58,9 @@ function createAuth() {
       user: {
         create: {
           after: async (user) => {
+            if (skipAutoCustomerProfileStorage.getStore() === true) {
+              return;
+            }
             await UserProfileModel.findOneAndUpdate(
               { identityId: String(user.id) },
               {

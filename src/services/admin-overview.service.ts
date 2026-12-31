@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import {
   CollectionAreaModel,
   CollectionRequestModel,
@@ -89,9 +90,14 @@ export async function listOperatorDirectory(raw: unknown) {
       .map((profile) => profile.identityId)
       .filter((identityId): identityId is string => Boolean(identityId));
     if (identityIds.length) {
+      const lookupIds = identityIds.flatMap((identityId) =>
+        mongoose.Types.ObjectId.isValid(identityId)
+          ? [new mongoose.Types.ObjectId(identityId), identityId]
+          : [identityId],
+      );
       const users = await database
-        .collection<{ _id: string; name?: string; email?: string }>("user")
-        .find({ _id: { $in: identityIds } })
+        .collection<{ _id: string | mongoose.Types.ObjectId; name?: string; email?: string }>("user")
+        .find({ _id: { $in: lookupIds } })
         .project({ _id: 1, name: 1, email: 1 })
         .toArray();
       identities = new Map(
@@ -138,12 +144,15 @@ export async function getOperatorDirectoryEntry(rawId: unknown) {
   let identity: { name: string | null; email: string | null } | null = null;
   try {
     const { database } = getAuthDatabase();
+    const lookupIds = mongoose.Types.ObjectId.isValid(profile.identityId)
+      ? [new mongoose.Types.ObjectId(profile.identityId), profile.identityId]
+      : [profile.identityId];
     const user = await database
-      .collection<{ _id: string; name?: string; email?: string }>("user")
+      .collection<{ _id: string | mongoose.Types.ObjectId; name?: string; email?: string }>("user")
       .findOne(
-      { _id: profile.identityId },
-      { projection: { _id: 1, name: 1, email: 1 } },
-    );
+        { _id: { $in: lookupIds } },
+        { projection: { _id: 1, name: 1, email: 1 } },
+      );
     if (user) {
       identity = {
         name: typeof user.name === "string" ? user.name : null,

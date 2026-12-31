@@ -1,45 +1,76 @@
 import mongoose from "mongoose";
 import { APIError } from "better-auth";
-import { getAuth } from "../auth/auth.js";
+import { getAuth, runWithoutAutoCustomerProfile } from "../auth/auth.js";
 import { getAuthDatabase } from "../auth/database.js";
 import { BusinessError } from "../errors/business-error.js";
 import { UserProfileModel } from "../models/index.js";
-import { parseInput } from "../validators/master-data.js";
+import { parseInput, objectIdInput } from "../validators/master-data.js";
 import { operatorProvisionInput } from "../validators/operator.js";
-import { objectIdInput } from "../validators/master-data.js";
 
-async function compensateIdentity(identityId: string) {
+function toAuthLookupIds(identityId: string): Array<string | mongoose.Types.ObjectId> {
+  return mongoose.Types.ObjectId.isValid(identityId)
+    ? [new mongoose.Types.ObjectId(identityId), identityId]
+    : [identityId];
+}
+
+type AuthDbLike = Pick<ReturnType<typeof getAuthDatabase>["database"], "collection">;
+
+async function compensateIdentity(
+  identityId: string,
+  options: { removeCreatedProfile?: boolean; database?: AuthDbLike } = {},
+) {
   try {
-    const { database } = getAuthDatabase();
+    const lookupIds = toAuthLookupIds(identityId);
+    const database = options.database ?? getAuthDatabase().database;
     await database
-      .collection<{ _id: string; userId: string }>("account")
-      .deleteMany({ userId: identityId });
+      .collection<{ _id: string | mongoose.Types.ObjectId; userId: string | mongoose.Types.ObjectId }>("account")
+      .deleteMany({ userId: { $in: lookupIds } });
     await database
-      .collection<{ _id: string; userId: string }>("session")
-      .deleteMany({ userId: identityId });
+      .collection<{ _id: string | mongoose.Types.ObjectId; userId: string | mongoose.Types.ObjectId }>("session")
+      .deleteMany({ userId: { $in: lookupIds } });
     await database
-      .collection<{ _id: string }>("user")
-      .deleteOne({ _id: identityId });
+      .collection<{ _id: string | mongoose.Types.ObjectId }>("user")
+      .deleteOne({ _id: { $in: lookupIds } });
+    if (options.removeCreatedProfile) {
+      await UserProfileModel.deleteOne({ identityId });
+    }
   } catch {
     // The provisioning transaction will return a clear failure even if
     // emergency cleanup is unavailable.
   }
 }
 
-async function provisionIdentity(input: {
-  name: string;
-  email: string;
-  password: string;
-}) {
+async function provisionIdentity(
+  input: {
+    name: string;
+    email: string;
+    password: string;
+  },
+  signUpFn?: (body: {
+    name: string;
+    email: string;
+    password: string;
+    rememberMe: boolean;
+  }) => Promise<{ user?: { id?: string } } | null>,
+) {
   try {
-    const result = await getAuth().api.signUpEmail({
-      body: {
-        name: input.name,
-        email: input.email,
-        password: input.password,
-        rememberMe: false,
-      },
-    });
+    const result = await runWithoutAutoCustomerProfile(() =>
+      signUpFn
+        ? signUpFn({
+            name: input.name,
+            email: input.email,
+            password: input.password,
+            rememberMe: false,
+          })
+        : getAuth().api.signUpEmail({
+            body: {
+              name: input.name,
+              email: input.email,
+              password: input.password,
+              rememberMe: false,
+            },
+          }),
+    );
     if (!result?.user?.id) {
       throw new BusinessError(
         500,
@@ -47,10 +78,16 @@ async function provisionIdentity(input: {
         "The Operator identity could not be created.",
       );
     }
-    return result.user.id;
+    return String(result.user.id);
   } catch (error) {
     if (error instanceof APIError) {
-      if (error.status === 422 || error.status === 409) {
+      const status = (error as { status?: unknown; statusCode?: unknown }).statusCode ?? error.status;
+      if (
+        status === 422 ||
+        status === 409 ||
+        status === "UNPROCESSABLE_ENTITY" ||
+        status === "CONFLICT"
+      ) {
         throw new BusinessError(
           409,
           "EMAIL_ALREADY_EXISTS",
@@ -62,9 +99,20 @@ async function provisionIdentity(input: {
   }
 }
 
-export async function provisionOperator(raw: unknown) {
+export async function provisionOperator(
+  raw: unknown,
+  deps?: {
+    database?: AuthDbLike;
+    signUpEmail?: (body: {
+      name: string;
+      email: string;
+      password: string;
+      rememberMe: boolean;
+    }) => Promise<{ user?: { id?: string } } | null>;
+  },
+) {
   const input = parseInput(operatorProvisionInput, raw);
-  const { database } = getAuthDatabase();
+  const database = deps?.database ?? getAuthDatabase().database;
   const existingIdentity = await database.collection("user").findOne({
     email: input.email,
   });
@@ -76,7 +124,8 @@ export async function provisionOperator(raw: unknown) {
     );
   }
 
-  const identityId = await provisionIdentity(input);
+  const identityId = await provisionIdentity(input, deps?.signUpEmail);
+  let createdProfile = false;
   try {
     const session = await mongoose.startSession();
     try {
@@ -84,7 +133,13 @@ export async function provisionOperator(raw: unknown) {
         const existingProfile = await UserProfileModel.findOne({
           identityId,
         }).session(session);
-        if (existingProfile) return existingProfile;
+        if (existingProfile) {
+          throw new BusinessError(
+            409,
+            "PROFILE_ALREADY_EXISTS",
+            "This identity already has an application profile.",
+          );
+        }
         const created = await UserProfileModel.create(
           [
             {
@@ -96,17 +151,11 @@ export async function provisionOperator(raw: unknown) {
           ],
           { session },
         );
+        createdProfile = true;
         return created[0];
       });
       if (!profile) {
         throw new Error("Operator profile provisioning returned no profile.");
-      }
-      if (profile.role !== "OPERATOR") {
-        throw new BusinessError(
-          409,
-          "PROFILE_ALREADY_EXISTS",
-          "This identity already has an application profile.",
-        );
       }
       return {
         id: String(profile._id),
@@ -120,7 +169,22 @@ export async function provisionOperator(raw: unknown) {
       await session.endSession();
     }
   } catch (error) {
-    await compensateIdentity(identityId);
+    await compensateIdentity(identityId, {
+      removeCreatedProfile: createdProfile,
+      database,
+    });
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      (error as { code?: unknown }).code === 11000
+    ) {
+      throw new BusinessError(
+        409,
+        "PROFILE_ALREADY_EXISTS",
+        "This identity already has an application profile.",
+      );
+    }
     throw error;
   }
 }
