@@ -516,3 +516,127 @@ test("Cloudinary uploads enforce auth, file validation, draft ownership, and cle
   );
   assert.deepEqual(destroyed, ["smart-waste/recycling_evidence/img-123"]);
 });
+
+test("Cloudinary provider failures log sanitized diagnostics without exposing secrets", async (t) => {
+  const prevName = env.CLOUDINARY_CLOUD_NAME;
+  const prevKey = env.CLOUDINARY_API_KEY;
+  const prevSecret = env.CLOUDINARY_API_SECRET;
+  env.CLOUDINARY_CLOUD_NAME = "  demo-cloud  ";
+  env.CLOUDINARY_API_KEY = " demo-key ";
+  env.CLOUDINARY_API_SECRET = " demo-secret\n";
+  t.after(() => {
+    env.CLOUDINARY_CLOUD_NAME = prevName;
+    env.CLOUDINARY_API_KEY = prevKey;
+    env.CLOUDINARY_API_SECRET = prevSecret;
+  });
+
+  const customerId = String(id());
+  const logged = [];
+  t.mock.method(globalThis.console, "error", (_label, payload) => {
+    logged.push(payload);
+  });
+
+  let mode = "auth_fail";
+  let lastUrl = "";
+  t.mock.method(globalThis, "fetch", async (url) => {
+    lastUrl = String(url);
+    if (mode === "auth_fail") {
+      return {
+        ok: false,
+        status: 401,
+        json: async () => ({
+          error: {
+            message: "Invalid Signature for api_key demo-key with secret demo-secret https://api.cloudinary.com/v1_1/demo-cloud/image/upload",
+            http_code: 401,
+          },
+        }),
+      };
+    }
+    if (mode === "invalid_json") {
+      return {
+        ok: false,
+        status: 502,
+        json: async () => {
+          throw new SyntaxError("Unexpected token < in JSON");
+        },
+      };
+    }
+    if (mode === "missing_fields") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ width: 100 }),
+      };
+    }
+    if (mode === "timeout") {
+      const err = new Error("The operation was aborted due to timeout");
+      err.name = "TimeoutError";
+      throw err;
+    }
+    if (mode === "network") {
+      throw new TypeError("fetch failed");
+    }
+    throw new Error(`Unexpected mode ${mode}`);
+  });
+
+  const payload = {
+    purpose: "REQUEST_IMAGE",
+    fileName: "waste.png",
+    mimeType: "image/png",
+    base64: validPngBase64,
+  };
+
+  // 1. Provider authentication failure (401)
+  mode = "auth_fail";
+  await assert.rejects(
+    uploadImage(customerId, "CUSTOMER", payload),
+    (err) => err.status === 502 && err.code === "UPLOAD_PROVIDER_ERROR" && err.message === "Cloudinary could not process the image.",
+  );
+  assert.equal(lastUrl, "https://api.cloudinary.com/v1_1/demo-cloud/image/upload");
+  assert.equal(logged[0].httpStatus, 401);
+  assert.equal(logged[0].failureCategory, "authentication");
+  assert.equal(logged[0].purpose, "REQUEST_IMAGE");
+  assert.equal(logged[0].providerCode, "401");
+  assert.ok(!logged[0].providerMessage.includes("demo-secret"));
+  assert.ok(!logged[0].providerMessage.includes("demo-key"));
+  assert.ok(!logged[0].providerMessage.includes("https://"));
+
+  // 2. Invalid non-JSON response
+  mode = "invalid_json";
+  await assert.rejects(
+    uploadImage(customerId, "CUSTOMER", payload),
+    (err) => err.status === 502 && err.code === "UPLOAD_PROVIDER_ERROR",
+  );
+  assert.equal(logged[1].httpStatus, 502);
+  assert.equal(logged[1].failureCategory, "invalid_response");
+  assert.equal(logged[1].providerCode, "INVALID_JSON_RESPONSE");
+
+  // 3. Incomplete 200 response missing public_id/secure_url
+  mode = "missing_fields";
+  await assert.rejects(
+    uploadImage(customerId, "CUSTOMER", payload),
+    (err) => err.status === 502 && err.code === "UPLOAD_PROVIDER_ERROR",
+  );
+  assert.equal(logged[2].httpStatus, 200);
+  assert.equal(logged[2].failureCategory, "invalid_response");
+
+  // 4. Request timeout
+  mode = "timeout";
+  await assert.rejects(
+    uploadImage(customerId, "CUSTOMER", payload),
+    (err) => err.status === 502 && err.code === "UPLOAD_PROVIDER_ERROR",
+  );
+  assert.equal(logged[3].httpStatus, null);
+  assert.equal(logged[3].failureCategory, "timeout");
+  assert.equal(logged[3].providerCode, "TimeoutError");
+
+  // 5. Network error
+  mode = "network";
+  await assert.rejects(
+    uploadImage(customerId, "CUSTOMER", payload),
+    (err) => err.status === 502 && err.code === "UPLOAD_PROVIDER_ERROR",
+  );
+  assert.equal(logged[4].httpStatus, null);
+  assert.equal(logged[4].failureCategory, "network");
+  assert.equal(logged[4].providerCode, "TypeError");
+});

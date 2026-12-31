@@ -13,28 +13,114 @@ const uploadInput = z.object({
   base64: z.string().min(1).max(7_000_000),
 });
 
+const CLOUDINARY_UPLOAD_TIMEOUT_MS = 20_000;
+const CLOUDINARY_DESTROY_TIMEOUT_MS = 10_000;
+
+type CloudinaryFailureCategory =
+  | "authentication"
+  | "invalid_configuration"
+  | "rejected_file"
+  | "timeout"
+  | "network"
+  | "invalid_response"
+  | "provider_error";
+
+type CloudinaryConfig = {
+  cloudName: string;
+  apiKey: string;
+  apiSecret: string;
+};
+
+function getCloudinaryConfig(): CloudinaryConfig | null {
+  const cloudName = env.CLOUDINARY_CLOUD_NAME?.trim();
+  const apiKey = env.CLOUDINARY_API_KEY?.trim();
+  const apiSecret = env.CLOUDINARY_API_SECRET?.trim();
+  if (!cloudName || !apiKey || !apiSecret) {
+    return null;
+  }
+  return { cloudName, apiKey, apiSecret };
+}
+
+function sanitizeDiagnosticText(raw: unknown, config: CloudinaryConfig): string | null {
+  if (typeof raw !== "string") return null;
+  let cleaned = raw.replace(/[\r\n\t]+/g, " ").trim();
+  if (!cleaned) return null;
+  for (const secret of [config.apiSecret, config.apiKey]) {
+    if (secret) {
+      cleaned = cleaned.split(secret).join("[REDACTED]");
+    }
+  }
+  cleaned = cleaned.replace(/https?:\/\/\S+/gi, "[URL_REDACTED]");
+  return cleaned.slice(0, 240);
+}
+
+function classifyCloudinaryHttpFailure(
+  httpStatus: number,
+  providerMessage: string | null,
+): CloudinaryFailureCategory {
+  const normalized = (providerMessage ?? "").toLowerCase();
+  if (httpStatus === 401 || httpStatus === 403 || normalized.includes("invalid signature") || normalized.includes("unknown api_key")) {
+    return "authentication";
+  }
+  if (
+    httpStatus === 404 ||
+    normalized.includes("cloud_name") ||
+    normalized.includes("upload_preset") ||
+    normalized.includes("api_key")
+  ) {
+    return "invalid_configuration";
+  }
+  if (httpStatus === 400 || httpStatus === 413 || httpStatus === 415 || httpStatus === 422) {
+    return "rejected_file";
+  }
+  return "provider_error";
+}
+
+function logCloudinaryFailure(details: {
+  purpose: string;
+  httpStatus: number | null;
+  failureCategory: CloudinaryFailureCategory;
+  providerCode: string | null;
+  providerMessage: string | null;
+}) {
+  console.error("[cloudinary] upload failed", details);
+}
+
 async function destroyCloudinaryAsset(publicId: string) {
-  if (!env.CLOUDINARY_CLOUD_NAME || !env.CLOUDINARY_API_KEY || !env.CLOUDINARY_API_SECRET) return;
+  const config = getCloudinaryConfig();
+  if (!config || /[\s/?#]/.test(config.cloudName)) return;
   const timestamp = Math.floor(Date.now() / 1000);
   const signature = crypto
     .createHash("sha1")
-    .update(`public_id=${publicId}&timestamp=${timestamp}${env.CLOUDINARY_API_SECRET}`)
+    .update(`public_id=${publicId}&timestamp=${timestamp}${config.apiSecret}`)
     .digest("hex");
   const form = new FormData();
   form.set("public_id", publicId);
-  form.set("api_key", env.CLOUDINARY_API_KEY);
+  form.set("api_key", config.apiKey);
   form.set("timestamp", String(timestamp));
   form.set("signature", signature);
-  await fetch(`https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/image/destroy`, {
+  await fetch(`https://api.cloudinary.com/v1_1/${config.cloudName}/image/destroy`, {
     method: "POST",
     body: form,
+    signal: AbortSignal.timeout(CLOUDINARY_DESTROY_TIMEOUT_MS),
   }).catch(() => undefined);
 }
 
 export async function uploadImage(profileId: string, role: string, raw: unknown) {
   const input = parseInput(uploadInput, raw);
-  if (!env.CLOUDINARY_CLOUD_NAME || !env.CLOUDINARY_API_KEY || !env.CLOUDINARY_API_SECRET) {
+  const config = getCloudinaryConfig();
+  if (!config) {
     throw new BusinessError(503, "UPLOAD_PROVIDER_UNAVAILABLE", "Cloudinary is not configured.");
+  }
+  if (/[\s/?#]/.test(config.cloudName)) {
+    logCloudinaryFailure({
+      purpose: input.purpose,
+      httpStatus: null,
+      failureCategory: "invalid_configuration",
+      providerCode: "INVALID_CLOUD_NAME",
+      providerMessage: "Configured CLOUDINARY_CLOUD_NAME contains invalid characters.",
+    });
+    throw new BusinessError(502, "UPLOAD_PROVIDER_ERROR", "Cloudinary could not process the image.");
   }
   let oldReference: { publicId: string } | null = null;
   if (input.purpose === "PROFILE_IMAGE") {
@@ -98,17 +184,81 @@ export async function uploadImage(profileId: string, role: string, raw: unknown)
     input.purpose === "REQUEST_IMAGE" && !input.recordId
       ? `smart-waste/request_image/${profileId}`
       : `smart-waste/${input.purpose.toLowerCase()}`;
-  const signature = crypto.createHash("sha1").update(`folder=${folder}&timestamp=${timestamp}${env.CLOUDINARY_API_SECRET}`).digest("hex");
+  const signature = crypto.createHash("sha1").update(`folder=${folder}&timestamp=${timestamp}${config.apiSecret}`).digest("hex");
   const form = new FormData();
   form.set("file", `data:${input.mimeType};base64,${input.base64}`);
-  form.set("api_key", env.CLOUDINARY_API_KEY);
+  form.set("api_key", config.apiKey);
   form.set("timestamp", String(timestamp));
   form.set("signature", signature);
   form.set("folder", folder);
   form.set("resource_type", "image");
-  const response = await fetch(`https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/image/upload`, { method: "POST", body: form });
-  const provider = await response.json();
-  if (!response.ok || !provider.public_id || !provider.secure_url) {
+
+  let response: Response;
+  try {
+    response = await fetch(`https://api.cloudinary.com/v1_1/${config.cloudName}/image/upload`, {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(CLOUDINARY_UPLOAD_TIMEOUT_MS),
+    });
+  } catch (error) {
+    const isTimeout =
+      error instanceof Error &&
+      (error.name === "TimeoutError" || error.name === "AbortError");
+    logCloudinaryFailure({
+      purpose: input.purpose,
+      httpStatus: null,
+      failureCategory: isTimeout ? "timeout" : "network",
+      providerCode: error instanceof Error ? error.name : "FETCH_ERROR",
+      providerMessage: sanitizeDiagnosticText(
+        error instanceof Error ? error.message : "Network request to Cloudinary failed.",
+        config,
+      ),
+    });
+    throw new BusinessError(502, "UPLOAD_PROVIDER_ERROR", "Cloudinary could not process the image.");
+  }
+
+  type CloudinaryUploadResponse = {
+    public_id?: string;
+    secure_url?: string;
+    width?: number;
+    height?: number;
+    error?: { message?: string; http_code?: number; code?: string };
+  };
+  let provider: CloudinaryUploadResponse | null = null;
+  try {
+    provider = (await response.json()) as CloudinaryUploadResponse;
+  } catch (error) {
+    logCloudinaryFailure({
+      purpose: input.purpose,
+      httpStatus: response.status,
+      failureCategory: "invalid_response",
+      providerCode: "INVALID_JSON_RESPONSE",
+      providerMessage: sanitizeDiagnosticText(
+        error instanceof Error ? error.message : "Cloudinary returned a non-JSON response.",
+        config,
+      ),
+    });
+    throw new BusinessError(502, "UPLOAD_PROVIDER_ERROR", "Cloudinary could not process the image.");
+  }
+
+  if (!response.ok || !provider?.public_id || !provider?.secure_url) {
+    const providerMessage = sanitizeDiagnosticText(provider?.error?.message, config);
+    const providerCode =
+      typeof provider?.error?.code === "string"
+        ? provider.error.code.slice(0, 64)
+        : typeof provider?.error?.http_code === "number"
+          ? String(provider.error.http_code)
+          : null;
+    const failureCategory = response.ok
+      ? "invalid_response"
+      : classifyCloudinaryHttpFailure(response.status, providerMessage);
+    logCloudinaryFailure({
+      purpose: input.purpose,
+      httpStatus: response.status,
+      failureCategory,
+      providerCode,
+      providerMessage: providerMessage ?? (response.ok ? "Missing public_id or secure_url in Cloudinary response." : null),
+    });
     throw new BusinessError(502, "UPLOAD_PROVIDER_ERROR", "Cloudinary could not process the image.");
   }
   const reference = { publicId: provider.public_id, url: provider.secure_url, width: provider.width ?? null, height: provider.height ?? null };

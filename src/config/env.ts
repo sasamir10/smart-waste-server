@@ -2,7 +2,11 @@ import "dotenv/config";
 import { z } from "zod";
 
 const optionalString = z.preprocess(
-  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  (value) => {
+    if (typeof value !== "string") return value;
+    const trimmed = value.trim();
+    return trimmed === "" ? undefined : trimmed;
+  },
   z.string().min(1).optional(),
 );
 
