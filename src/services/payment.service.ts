@@ -8,14 +8,37 @@ import { objectIdInput, parseInput } from "../validators/master-data.js";
 import { withBusinessTransaction } from "./business-transaction.js";
 import { createNotification } from "./notification.service.js";
 
-function configured() {
-  if (!env.SSLCOMMERZ_STORE_ID || !env.SSLCOMMERZ_STORE_PASSWORD) {
+const SSLCOMMERZ_TIMEOUT_MS = 20_000;
+
+function getSslCommerzCredentials() {
+  const storeId = env.SSLCOMMERZ_STORE_ID?.trim();
+  const storePassword = env.SSLCOMMERZ_STORE_PASSWORD?.trim();
+  if (!storeId || !storePassword) {
     throw new BusinessError(
       503,
       "PAYMENT_PROVIDER_UNAVAILABLE",
       "SSLCommerz is not configured.",
     );
   }
+  return { storeId, storePassword };
+}
+
+function sanitizeSslCommerzDiagnostic(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  let cleaned = raw.replace(/[\r\n\t]+/g, " ").trim();
+  if (!cleaned) return null;
+  for (const secret of [env.SSLCOMMERZ_STORE_PASSWORD, env.SSLCOMMERZ_STORE_ID]) {
+    const trimmed = secret?.trim();
+    if (trimmed) {
+      cleaned = cleaned.split(trimmed).join("[REDACTED]");
+    }
+  }
+  cleaned = cleaned.replace(/https?:\/\/\S+/gi, "[URL_REDACTED]");
+  return cleaned.slice(0, 240);
+}
+
+function configured() {
+  getSslCommerzCredentials();
 }
 
 function normalizedAmount(value: unknown) {
@@ -30,10 +53,11 @@ async function queryTransactionByTranId(transactionId: string) {
   const base = (
     env.SSLCOMMERZ_BASE_URL ?? "https://sandbox.sslcommerz.com"
   ).replace(/\/$/, "");
+  const { storeId, storePassword } = getSslCommerzCredentials();
   const params = new URLSearchParams({
     tran_id: transactionId,
-    store_id: env.SSLCOMMERZ_STORE_ID!,
-    store_passwd: env.SSLCOMMERZ_STORE_PASSWORD!,
+    store_id: storeId,
+    store_passwd: storePassword,
     v: "1",
     format: "json",
   });
@@ -83,7 +107,8 @@ export async function initiatePayment(profileId: string, requestId: unknown) {
   const id = parseInput(objectIdInput, requestId);
   const transactionId = `SW-${Date.now()}-${crypto.randomBytes(5).toString("hex")}`;
 
-  const { payment, amount, customerPhone } = await withBusinessTransaction(
+  const { payment, amount, customerName, customerPhone } =
+    await withBusinessTransaction(
     async (session) => {
       const request = await CollectionRequestModel.findOne({
         _id: id,
@@ -173,17 +198,19 @@ export async function initiatePayment(profileId: string, requestId: unknown) {
       return {
         payment: created,
         amount: feeAmount,
+        customerName: request.customerSnapshot.name,
         customerPhone: request.customerSnapshot.phone,
       };
     },
   );
 
+  const { storeId, storePassword } = getSslCommerzCredentials();
   const base = (
     env.SSLCOMMERZ_BASE_URL ?? "https://sandbox.sslcommerz.com"
   ).replace(/\/$/, "");
-  const body = new URLSearchParams({
-    store_id: env.SSLCOMMERZ_STORE_ID!,
-    store_passwd: env.SSLCOMMERZ_STORE_PASSWORD!,
+  const bodyParams: Record<string, string> = {
+    store_id: storeId,
+    store_passwd: storePassword,
     total_amount: amount,
     currency: "BDT",
     tran_id: transactionId,
@@ -196,14 +223,21 @@ export async function initiatePayment(profileId: string, requestId: unknown) {
     cancel_url:
       env.SSLCOMMERZ_CANCEL_URL ??
       `${env.CLIENT_ORIGIN}/dashboard/payments?status=cancelled`,
-    ipn_url: env.SSLCOMMERZ_IPN_URL ?? "",
-    cus_name: "Smart Waste Customer",
-    cus_email: "customer@example.invalid",
+    shipping_method: "NO",
+    product_name: "EcoLoop Waste Collection Service",
+    product_category: "Service",
+    product_profile: "non-physical-goods",
+    cus_name: customerName?.trim() || "EcoLoop Customer",
+    cus_email: "customer@ecoloop.app",
     cus_phone: customerPhone,
     cus_add1: "Bangladesh",
     cus_city: "Dhaka",
     cus_country: "Bangladesh",
-  });
+  };
+  if (env.SSLCOMMERZ_IPN_URL?.trim()) {
+    bodyParams.ipn_url = env.SSLCOMMERZ_IPN_URL.trim();
+  }
+  const body = new URLSearchParams(bodyParams);
 
   const rollbackFailedInit = async (outcomeDetail: string) => {
     await withBusinessTransaction(async (session) => {
@@ -225,15 +259,25 @@ export async function initiatePayment(profileId: string, requestId: unknown) {
     });
   };
 
+  let response: Response;
   let provider: Record<string, unknown>;
   try {
-    const response = await fetch(`${base}/gwprocess/v4/api.php`, {
+    response = await fetch(`${base}/gwprocess/v4/api.php`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body,
+      signal: AbortSignal.timeout(SSLCOMMERZ_TIMEOUT_MS),
     });
     provider = (await response.json()) as Record<string, unknown>;
-  } catch {
+  } catch (error) {
+    console.error("[sslcommerz] session initiation request failed", {
+      requestId: id,
+      transactionId,
+      errorName: error instanceof Error ? error.name : "FETCH_ERROR",
+      errorMessage: sanitizeSslCommerzDiagnostic(
+        error instanceof Error ? error.message : "Network request failed.",
+      ),
+    });
     await rollbackFailedInit("Provider unavailable");
     await createNotification({
       recipientId: customerId,
@@ -249,10 +293,21 @@ export async function initiatePayment(profileId: string, requestId: unknown) {
     );
   }
   if (
+    !response.ok ||
     !provider?.status ||
     provider.status !== "SUCCESS" ||
     !provider.GatewayPageURL
   ) {
+    console.error("[sslcommerz] session initiation rejected", {
+      requestId: id,
+      transactionId,
+      httpStatus: response.status,
+      providerStatus:
+        typeof provider?.status === "string" ? provider.status : null,
+      failedReason: sanitizeSslCommerzDiagnostic(
+        provider?.failedreason ?? provider?.error ?? null,
+      ),
+    });
     await rollbackFailedInit("Invalid provider response");
     throw new BusinessError(
       502,

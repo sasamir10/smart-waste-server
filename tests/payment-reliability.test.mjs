@@ -712,3 +712,122 @@ test("Mocked unit suite: cancel callback with PENDING, empty, or unavailable pro
   );
   assert.equal(payment.status, "PENDING");
 });
+
+test("initiatePayment sends required SSLCommerz v4 fields and logs sanitized diagnostics on rejection", async (t) => {
+  const prevId = env.SSLCOMMERZ_STORE_ID;
+  const prevPass = env.SSLCOMMERZ_STORE_PASSWORD;
+  const prevIpn = env.SSLCOMMERZ_IPN_URL;
+  env.SSLCOMMERZ_STORE_ID = " demo_store ";
+  env.SSLCOMMERZ_STORE_PASSWORD = " demo_secret ";
+  env.SSLCOMMERZ_IPN_URL = undefined;
+  t.after(() => {
+    env.SSLCOMMERZ_STORE_ID = prevId;
+    env.SSLCOMMERZ_STORE_PASSWORD = prevPass;
+    env.SSLCOMMERZ_IPN_URL = prevIpn;
+  });
+
+  const customerId = new mongoose.Types.ObjectId();
+  const requestId = new mongoose.Types.ObjectId();
+  const requestDoc = {
+    _id: requestId,
+    customerId,
+    requestStatus: "AWAITING_PAYMENT",
+    paymentStatus: "UNPAID",
+    finalFee: mongoose.Types.Decimal128.fromString("250.00"),
+    customerSnapshot: { name: "Test Customer", phone: "+8801711111111" },
+  };
+  let paymentDoc = null;
+
+  t.mock.method(mongoose, "startSession", async () => ({
+    withTransaction: async (fn) => fn({}),
+    endSession: async () => undefined,
+  }));
+  t.mock.method(CollectionRequestModel, "findOne", () => ({
+    session() {
+      return this;
+    },
+    lean: async () => ({ ...requestDoc }),
+  }));
+  t.mock.method(CollectionRequestModel, "findOneAndUpdate", () => ({
+    lean: async () => {
+      requestDoc.paymentStatus = "PENDING";
+      return { ...requestDoc };
+    },
+  }));
+  t.mock.method(CollectionRequestModel, "updateOne", async (_filter, update) => {
+    if (update?.$set?.paymentStatus) {
+      requestDoc.paymentStatus = update.$set.paymentStatus;
+    }
+    return { acknowledged: true, modifiedCount: 1 };
+  });
+  t.mock.method(PaymentModel, "find", () => ({
+    session() {
+      return this;
+    },
+    lean: async () => [],
+  }));
+  t.mock.method(PaymentModel, "create", async (docs) => {
+    paymentDoc = { _id: new mongoose.Types.ObjectId(), ...docs[0] };
+    return [paymentDoc];
+  });
+  t.mock.method(PaymentModel, "updateOne", async (_filter, update) => {
+    if (paymentDoc && update?.$set) Object.assign(paymentDoc, update.$set);
+    return { acknowledged: true, modifiedCount: 1 };
+  });
+
+  const logged = [];
+  t.mock.method(globalThis.console, "error", (_label, details) => {
+    logged.push(details);
+  });
+
+  let capturedBody = null;
+  let shouldFail = false;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    capturedBody = new URLSearchParams(init.body.toString());
+    if (shouldFail) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: "FAILED",
+          failedreason: "Invalid store_passwd demo_secret for demo_store https://sandbox.sslcommerz.com",
+        }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: "SUCCESS",
+        GatewayPageURL: "https://sandbox.sslcommerz.com/gw/ok",
+      }),
+    };
+  });
+
+  const ok = await initiatePayment(String(customerId), String(requestId));
+  assert.equal(ok.redirectUrl, "https://sandbox.sslcommerz.com/gw/ok");
+  assert.equal(capturedBody.get("store_id"), "demo_store");
+  assert.equal(capturedBody.get("store_passwd"), "demo_secret");
+  assert.equal(capturedBody.get("shipping_method"), "NO");
+  assert.equal(capturedBody.get("product_name"), "EcoLoop Waste Collection Service");
+  assert.equal(capturedBody.get("product_category"), "Service");
+  assert.equal(capturedBody.get("product_profile"), "non-physical-goods");
+  assert.equal(capturedBody.get("cus_email"), "customer@ecoloop.app");
+  assert.equal(capturedBody.get("cus_name"), "Test Customer");
+  assert.equal(capturedBody.has("ipn_url"), false);
+
+  shouldFail = true;
+  requestDoc.paymentStatus = "UNPAID";
+  await assert.rejects(
+    initiatePayment(String(customerId), String(requestId)),
+    (err) => err.status === 502 && err.code === "PAYMENT_PROVIDER_ERROR" && err.message === "The payment session could not be created.",
+  );
+  assert.equal(requestDoc.paymentStatus, "UNPAID");
+  assert.equal(paymentDoc.status, "FAILED");
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0].httpStatus, 200);
+  assert.equal(logged[0].providerStatus, "FAILED");
+  assert.ok(!logged[0].failedReason.includes("demo_secret"));
+  assert.ok(!logged[0].failedReason.includes("demo_store"));
+  assert.ok(!logged[0].failedReason.includes("https://"));
+});
