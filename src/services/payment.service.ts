@@ -208,21 +208,36 @@ export async function initiatePayment(profileId: string, requestId: unknown) {
   const base = (
     env.SSLCOMMERZ_BASE_URL ?? "https://sandbox.sslcommerz.com"
   ).replace(/\/$/, "");
+  const backendOrigin = env.BETTER_AUTH_URL
+    ? new URL(env.BETTER_AUTH_URL).origin
+    : undefined;
+  const successUrl =
+    env.SSLCOMMERZ_SUCCESS_URL?.trim() ||
+    (backendOrigin
+      ? `${backendOrigin}/api/v1/payments/callback/success`
+      : `${env.CLIENT_ORIGIN}/dashboard/payments?status=success`);
+  const failUrl =
+    env.SSLCOMMERZ_FAIL_URL?.trim() ||
+    (backendOrigin
+      ? `${backendOrigin}/api/v1/payments/callback/fail`
+      : `${env.CLIENT_ORIGIN}/dashboard/payments?status=failed`);
+  const cancelUrl =
+    env.SSLCOMMERZ_CANCEL_URL?.trim() ||
+    (backendOrigin
+      ? `${backendOrigin}/api/v1/payments/callback/cancel`
+      : `${env.CLIENT_ORIGIN}/dashboard/payments?status=cancelled`);
+  const ipnUrl =
+    env.SSLCOMMERZ_IPN_URL?.trim() ||
+    (backendOrigin ? `${backendOrigin}/api/v1/payments/ipn` : undefined);
   const bodyParams: Record<string, string> = {
     store_id: storeId,
     store_passwd: storePassword,
     total_amount: amount,
     currency: "BDT",
     tran_id: transactionId,
-    success_url:
-      env.SSLCOMMERZ_SUCCESS_URL ??
-      `${env.CLIENT_ORIGIN}/dashboard/payments?status=success`,
-    fail_url:
-      env.SSLCOMMERZ_FAIL_URL ??
-      `${env.CLIENT_ORIGIN}/dashboard/payments?status=failed`,
-    cancel_url:
-      env.SSLCOMMERZ_CANCEL_URL ??
-      `${env.CLIENT_ORIGIN}/dashboard/payments?status=cancelled`,
+    success_url: successUrl,
+    fail_url: failUrl,
+    cancel_url: cancelUrl,
     shipping_method: "NO",
     product_name: "EcoLoop Waste Collection Service",
     product_category: "Service",
@@ -234,8 +249,8 @@ export async function initiatePayment(profileId: string, requestId: unknown) {
     cus_city: "Dhaka",
     cus_country: "Bangladesh",
   };
-  if (env.SSLCOMMERZ_IPN_URL?.trim()) {
-    bodyParams.ipn_url = env.SSLCOMMERZ_IPN_URL.trim();
+  if (ipnUrl) {
+    bodyParams.ipn_url = ipnUrl;
   }
   const body = new URLSearchParams(bodyParams);
 
@@ -602,13 +617,14 @@ export async function processPaymentNotification(
     );
   }
 
+  const { storeId, storePassword } = getSslCommerzCredentials();
   const base = (
     env.SSLCOMMERZ_BASE_URL ?? "https://sandbox.sslcommerz.com"
   ).replace(/\/$/, "");
   const params = new URLSearchParams({
     val_id: input.val_id,
-    store_id: env.SSLCOMMERZ_STORE_ID!,
-    store_passwd: env.SSLCOMMERZ_STORE_PASSWORD!,
+    store_id: storeId,
+    store_passwd: storePassword,
     v: "1",
     format: "json",
   });
@@ -616,12 +632,20 @@ export async function processPaymentNotification(
   try {
     const response = await fetch(
       `${base}/validator/api/validationserverAPI.php?${params}`,
+      { signal: AbortSignal.timeout(SSLCOMMERZ_TIMEOUT_MS) },
     );
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
     }
     validation = (await response.json()) as Record<string, unknown>;
-  } catch {
+  } catch (error) {
+    console.error("[sslcommerz] validation API request failed", {
+      transactionId: initialPayment.transactionId,
+      errorName: error instanceof Error ? error.name : "FETCH_ERROR",
+      errorMessage: sanitizeSslCommerzDiagnostic(
+        error instanceof Error ? error.message : "Validation request failed.",
+      ),
+    });
     throw new BusinessError(
       502,
       "PAYMENT_PROVIDER_ERROR",
@@ -641,6 +665,17 @@ export async function processPaymentNotification(
       normalizedAmount(initialPayment.amount.toString());
 
   if (!isValidSuccess) {
+    console.error("[sslcommerz] validation mismatch", {
+      transactionId: initialPayment.transactionId,
+      providerStatus:
+        typeof validation.status === "string" ? validation.status : null,
+      currency:
+        typeof validation.currency === "string" ? validation.currency : null,
+      riskLevel:
+        validation.risk_level === undefined || validation.risk_level === null
+          ? null
+          : String(validation.risk_level),
+    });
     await withBusinessTransaction(async (session) => {
       const updated = await PaymentModel.findOneAndUpdate(
         { _id: initialPayment._id, status: "PENDING" },

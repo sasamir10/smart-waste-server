@@ -717,13 +717,16 @@ test("initiatePayment sends required SSLCommerz v4 fields and logs sanitized dia
   const prevId = env.SSLCOMMERZ_STORE_ID;
   const prevPass = env.SSLCOMMERZ_STORE_PASSWORD;
   const prevIpn = env.SSLCOMMERZ_IPN_URL;
+  const prevAuthUrl = env.BETTER_AUTH_URL;
   env.SSLCOMMERZ_STORE_ID = " demo_store ";
   env.SSLCOMMERZ_STORE_PASSWORD = " demo_secret ";
   env.SSLCOMMERZ_IPN_URL = undefined;
+  env.BETTER_AUTH_URL = undefined;
   t.after(() => {
     env.SSLCOMMERZ_STORE_ID = prevId;
     env.SSLCOMMERZ_STORE_PASSWORD = prevPass;
     env.SSLCOMMERZ_IPN_URL = prevIpn;
+    env.BETTER_AUTH_URL = prevAuthUrl;
   });
 
   const customerId = new mongoose.Types.ObjectId();
@@ -830,4 +833,170 @@ test("initiatePayment sends required SSLCommerz v4 fields and logs sanitized dia
   assert.ok(!logged[0].failedReason.includes("demo_secret"));
   assert.ok(!logged[0].failedReason.includes("demo_store"));
   assert.ok(!logged[0].failedReason.includes("https://"));
+});
+
+test("initiatePayment defaults callback URLs to backend endpoints and browser success callback validates and redirects", async (t) => {
+  const prevId = env.SSLCOMMERZ_STORE_ID;
+  const prevPass = env.SSLCOMMERZ_STORE_PASSWORD;
+  const prevAuthUrl = env.BETTER_AUTH_URL;
+  const prevClientOrigin = env.CLIENT_ORIGIN;
+  const prevSuccess = env.SSLCOMMERZ_SUCCESS_URL;
+  const prevFail = env.SSLCOMMERZ_FAIL_URL;
+  const prevCancel = env.SSLCOMMERZ_CANCEL_URL;
+  const prevIpn = env.SSLCOMMERZ_IPN_URL;
+  env.SSLCOMMERZ_STORE_ID = "test_store";
+  env.SSLCOMMERZ_STORE_PASSWORD = "test_password";
+  env.BETTER_AUTH_URL = "https://api.ecoloop.example";
+  env.CLIENT_ORIGIN = "https://app.ecoloop.example";
+  env.SSLCOMMERZ_SUCCESS_URL = undefined;
+  env.SSLCOMMERZ_FAIL_URL = undefined;
+  env.SSLCOMMERZ_CANCEL_URL = undefined;
+  env.SSLCOMMERZ_IPN_URL = undefined;
+  t.after(() => {
+    env.SSLCOMMERZ_STORE_ID = prevId;
+    env.SSLCOMMERZ_STORE_PASSWORD = prevPass;
+    env.BETTER_AUTH_URL = prevAuthUrl;
+    env.CLIENT_ORIGIN = prevClientOrigin;
+    env.SSLCOMMERZ_SUCCESS_URL = prevSuccess;
+    env.SSLCOMMERZ_FAIL_URL = prevFail;
+    env.SSLCOMMERZ_CANCEL_URL = prevCancel;
+    env.SSLCOMMERZ_IPN_URL = prevIpn;
+  });
+
+  const customerId = new mongoose.Types.ObjectId();
+  const requestId = new mongoose.Types.ObjectId();
+  const reqDoc = {
+    _id: requestId,
+    customerId,
+    requestStatus: "AWAITING_PAYMENT",
+    paymentStatus: "UNPAID",
+    finalFee: mongoose.Types.Decimal128.fromString("150.00"),
+    customerSnapshot: { name: "Test Customer", phone: "+8801711111111" },
+  };
+  const payments = [];
+
+  t.mock.method(mongoose, "startSession", async () => ({
+    withTransaction: async (fn) => fn({}),
+    endSession: async () => undefined,
+  }));
+  t.mock.method(CollectionRequestModel, "findOne", () =>
+    queryWrapper(async () => ({ ...reqDoc })),
+  );
+  t.mock.method(CollectionRequestModel, "findOneAndUpdate", (_filter, update) =>
+    queryWrapper(async () => {
+      if (update?.$set) Object.assign(reqDoc, update.$set);
+      return { ...reqDoc };
+    }),
+  );
+  t.mock.method(PaymentModel, "find", () =>
+    queryWrapper(async () => []),
+  );
+  t.mock.method(PaymentModel, "findOne", (filter) =>
+    queryWrapper(async () => payments.find((p) => p.transactionId === filter.transactionId) ?? null),
+  );
+  t.mock.method(PaymentModel, "findById", (id) =>
+    queryWrapper(async () => payments.find((p) => String(p._id) === String(id)) ?? null),
+  );
+  t.mock.method(PaymentModel, "create", async (docs) => {
+    const doc = { _id: new mongoose.Types.ObjectId(), ...docs[0] };
+    payments.push(doc);
+    return [doc];
+  });
+  t.mock.method(PaymentModel, "findOneAndUpdate", (filter, update) =>
+    queryWrapper(async () => {
+      const target = payments.find((p) => String(p._id) === String(filter._id) && p.status === filter.status);
+      if (!target) return null;
+      Object.assign(target, update.$set);
+      return target;
+    }),
+  );
+  t.mock.method(PaymentModel, "updateOne", async (filter, update) => {
+    const target = payments.find((p) => String(p._id) === String(filter._id));
+    if (target && update?.$set) Object.assign(target, update.$set);
+    return { acknowledged: true, modifiedCount: 1 };
+  });
+  t.mock.method(NotificationModel, "findOne", () => queryWrapper(async () => null));
+  t.mock.method(NotificationModel, "create", async () => ({}));
+  t.mock.method(NotificationModel, "updateOne", async () => ({ acknowledged: true }));
+
+  const realFetch = globalThis.fetch;
+  let capturedInitBody = null;
+  let validationValid = true;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const target = String(url);
+    if (target.startsWith("http://127.0.0.1:")) {
+      return realFetch(url, init);
+    }
+    if (target.includes("/gwprocess/v4/api.php")) {
+      capturedInitBody = new URLSearchParams(init.body.toString());
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: "SUCCESS",
+          GatewayPageURL: "https://sandbox.sslcommerz.com/gw/ok",
+        }),
+      };
+    }
+    if (target.includes("/validator/api/validationserverAPI.php")) {
+      const tranId = payments[0].transactionId;
+      return {
+        ok: true,
+        status: 200,
+        json: async () =>
+          validationValid
+            ? {
+                status: "VALID",
+                tran_id: tranId,
+                amount: "150.00",
+                currency: "BDT",
+                risk_level: "0",
+                bank_tran_id: "BANK-1",
+                card_type: "BKASH-MobileBanking",
+              }
+            : { status: "FAILED", tran_id: tranId, amount: "150.00", currency: "BDT" },
+      };
+    }
+    throw new Error(`Unexpected fetch ${target}`);
+  });
+
+  const started = await initiatePayment(String(customerId), String(requestId));
+  assert.equal(capturedInitBody.get("success_url"), "https://api.ecoloop.example/api/v1/payments/callback/success");
+  assert.equal(capturedInitBody.get("fail_url"), "https://api.ecoloop.example/api/v1/payments/callback/fail");
+  assert.equal(capturedInitBody.get("cancel_url"), "https://api.ecoloop.example/api/v1/payments/callback/cancel");
+  assert.equal(capturedInitBody.get("ipn_url"), "https://api.ecoloop.example/api/v1/payments/ipn");
+
+  const { app } = await import("../dist/app.js");
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const port = server.address().port;
+
+  // Browser form POST to /callback/success validates and 303-redirects to frontend Payment History
+  const res = await new Promise((resolve, reject) => {
+    const req = httpRequest(
+      `http://127.0.0.1:${port}/api/v1/payments/callback/success`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          Accept: "text/html,application/xhtml+xml",
+        },
+      },
+      (response) => {
+        response.resume();
+        resolve({
+          status: response.statusCode,
+          location: response.headers.location,
+        });
+      },
+    );
+    req.on("error", reject);
+    req.write(new URLSearchParams({ tran_id: started.transactionId, val_id: "VAL-BROWSER-1" }).toString());
+    req.end();
+  });
+  assert.equal(res.status, 303);
+  assert.equal(res.location, "https://app.ecoloop.example/dashboard/payments?status=success");
+  assert.equal(payments[0].status, "PAID");
+  assert.equal(reqDoc.paymentStatus, "PAID");
+  assert.equal(reqDoc.requestStatus, "PAID");
 });

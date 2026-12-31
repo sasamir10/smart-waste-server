@@ -1,4 +1,5 @@
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
+import { env } from "../config/env.js";
 import { authenticateIdentity, requireProfile, requireRole } from "../middleware/authenticate.js";
 import { getProfileId, getRequestId, toApiValue } from "./route-utils.js";
 import { createRecyclingRecord, listRecyclingRecords, updatePendingRecyclingRecord, processRecyclingRecord, completeRecyclingRequest } from "../services/recycling.service.js";
@@ -15,10 +16,64 @@ export const phase7Router = Router();
 
 phase7Router.get("/v1/phase7/open", (_req, res) => res.json({ data: { phase: 7, status: "application-ready" } }));
 
+function prefersHtmlRedirect(req: Request) {
+  const accept = req.get("accept") ?? "";
+  return accept.includes("text/html");
+}
+
+function clientPaymentsRedirectUrl(status: "success" | "failed" | "cancelled") {
+  const clientOrigin = new URL(env.CLIENT_ORIGIN).origin;
+  return `${clientOrigin}/dashboard/payments?status=${status}`;
+}
+
+async function handleGatewayBrowserCallback(
+  req: Request,
+  res: Response,
+  payload: unknown,
+  fallbackRedirectStatus: "success" | "failed" | "cancelled",
+) {
+  if (!prefersHtmlRedirect(req)) {
+    return res.json({ data: await processPaymentNotification(payload) });
+  }
+  try {
+    const result = await processPaymentNotification(payload);
+    const redirectStatus =
+      result.status === "PAID"
+        ? "success"
+        : result.status === "CANCELLED"
+          ? "cancelled"
+          : "failed";
+    return res.redirect(303, clientPaymentsRedirectUrl(redirectStatus));
+  } catch {
+    return res.redirect(
+      303,
+      clientPaymentsRedirectUrl(
+        fallbackRedirectStatus === "success" ? "failed" : fallbackRedirectStatus,
+      ),
+    );
+  }
+}
+
 phase7Router.post("/v1/payments/ipn", async (req, res) => res.json({ data: await processPaymentNotification(req.body, true) }));
-phase7Router.post("/v1/payments/callback/success", async (req, res) => res.json({ data: await processPaymentNotification(req.body) }));
-phase7Router.post("/v1/payments/callback/fail", async (req, res) => res.json({ data: await processPaymentNotification({ ...req.body, status: "FAILED" }) }));
-phase7Router.post("/v1/payments/callback/cancel", async (req, res) => res.json({ data: await processPaymentNotification({ ...req.body, status: "CANCELLED" }) }));
+phase7Router.post("/v1/payments/callback/success", (req, res) =>
+  handleGatewayBrowserCallback(req, res, req.body, "success"),
+);
+phase7Router.post("/v1/payments/callback/fail", (req, res) =>
+  handleGatewayBrowserCallback(
+    req,
+    res,
+    { ...req.body, status: "FAILED" },
+    "failed",
+  ),
+);
+phase7Router.post("/v1/payments/callback/cancel", (req, res) =>
+  handleGatewayBrowserCallback(
+    req,
+    res,
+    { ...req.body, status: "CANCELLED" },
+    "cancelled",
+  ),
+);
 
 phase7Router.use("/v1/admin/recycling", authenticateIdentity, requireRole("ADMIN"));
 phase7Router.get("/v1/admin/recycling", async (req, res) => res.json(toApiValue(await listRecyclingRecords(req.query))));
