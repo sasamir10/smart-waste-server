@@ -240,6 +240,7 @@ export async function initiatePayment(profileId: string, requestId: unknown) {
       type: "PAYMENT_FAILED",
       message: "The payment provider is unavailable. You can retry later.",
       requestId: id,
+      dedupeKey: `PAYMENT_FAILED:${transactionId}`,
     });
     throw new BusinessError(
       502,
@@ -525,6 +526,7 @@ export async function processPaymentNotification(
             ? "Your payment did not complete. You can retry when the request is eligible."
             : "Your payment was cancelled. You can retry when the request is eligible.",
         requestId: initialPayment.requestId,
+        dedupeKey: `PAYMENT_FAILED:${initialPayment.transactionId}`,
       });
     }
     return { status: result.status, transactionId: result.transactionId };
@@ -718,6 +720,7 @@ export async function processPaymentNotification(
       type: "PAYMENT_COMPLETED",
       message: "Your payment was verified successfully.",
       requestId: initialPayment.requestId,
+      dedupeKey: `PAYMENT_COMPLETED:${initialPayment.transactionId}`,
     });
   }
 

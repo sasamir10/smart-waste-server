@@ -344,6 +344,7 @@ test("collections and indexes match the model contract", () => {
         [{ recipientId: 1, createdAt: 1 }],
         [{ recipientId: 1, readAt: 1, createdAt: 1 }],
         [{ recipientId: 1, type: 1, createdAt: 1 }],
+        [{ recipientId: 1, dedupeKey: 1 }, true, { dedupeKey: { $type: "string" } }],
       ],
     ],
   ];

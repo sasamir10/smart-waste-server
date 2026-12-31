@@ -51,9 +51,19 @@ export async function uploadImage(profileId: string, role: string, raw: unknown)
     if (!request) throw new BusinessError(403, "FORBIDDEN", "This request is not assigned to you.");
     oldReference = request.proofImage ?? null;
   } else if (input.purpose === "REQUEST_IMAGE") {
-    if (role !== "CUSTOMER" || !input.recordId) throw new BusinessError(403, "FORBIDDEN", "Request images require an owned request.");
-    const request = await CollectionRequestModel.findOne({ _id: input.recordId, customerId: profileId }).lean();
-    if (!request) throw new BusinessError(403, "FORBIDDEN", "This request is not yours.");
+    if (role !== "CUSTOMER") {
+      throw new BusinessError(403, "FORBIDDEN", "Request images require a Customer account.");
+    }
+    if (input.recordId) {
+      const request = await CollectionRequestModel.findOne({
+        _id: input.recordId,
+        customerId: profileId,
+        requestStatus: { $nin: ["CANCELLED", "REJECTED", "COMPLETED"] },
+      }).lean();
+      if (!request) {
+        throw new BusinessError(403, "FORBIDDEN", "This request is not eligible for image uploads.");
+      }
+    }
   } else if (input.purpose === "RECYCLING_EVIDENCE") {
     if ((role !== "ADMIN" && role !== "OPERATOR") || !input.recordId) {
       throw new BusinessError(403, "FORBIDDEN", "Recycling evidence requires an authorized Admin or assigned Operator and record ID.");
@@ -84,7 +94,10 @@ export async function uploadImage(profileId: string, role: string, raw: unknown)
   if (!valid) throw new BusinessError(422, "INVALID_IMAGE", "The file content does not match the declared image format.");
 
   const timestamp = Math.floor(Date.now() / 1000);
-  const folder = `smart-waste/${input.purpose.toLowerCase()}`;
+  const folder =
+    input.purpose === "REQUEST_IMAGE" && !input.recordId
+      ? `smart-waste/request_image/${profileId}`
+      : `smart-waste/${input.purpose.toLowerCase()}`;
   const signature = crypto.createHash("sha1").update(`folder=${folder}&timestamp=${timestamp}${env.CLOUDINARY_API_SECRET}`).digest("hex");
   const form = new FormData();
   form.set("file", `data:${input.mimeType};base64,${input.base64}`);
@@ -121,7 +134,11 @@ export async function uploadImage(profileId: string, role: string, raw: unknown)
       if (!result) throw new BusinessError(403, "FORBIDDEN", "This request is not assigned to you.");
     } else if (input.purpose === "REQUEST_IMAGE" && input.recordId) {
       const result = await CollectionRequestModel.findOneAndUpdate(
-        { _id: input.recordId, customerId: profileId },
+        {
+          _id: input.recordId,
+          customerId: profileId,
+          requestStatus: { $nin: ["CANCELLED", "REJECTED", "COMPLETED"] },
+        },
         { $push: { requestImages: reference } },
         { new: true },
       ).lean();

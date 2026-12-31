@@ -25,7 +25,7 @@ phase7Router.get("/v1/admin/recycling", async (req, res) => res.json(toApiValue(
 phase7Router.get("/v1/admin/recycling/summary", async (_req, res) => res.json({ data: toApiValue(await getRecyclingSummary()) }));
 phase7Router.post("/v1/admin/recycling", async (req, res) => {
   const result = await createRecyclingRecord(req.body.requestId, req.body);
-  await createNotification({ recipientId: result.operatorId, type: "RECYCLING_ASSIGNED", message: "A recycling record was assigned.", requestId: result.requestId });
+  await createNotification({ recipientId: result.operatorId, type: "RECYCLING_ASSIGNED", message: "A recycling record was assigned.", requestId: result.requestId, dedupeKey: `RECYCLING_ASSIGNED:${result._id}` });
   res.status(201).json({ data: toApiValue(result) });
 });
 phase7Router.get("/v1/admin/recycling/:id", async (req, res) => {
@@ -42,7 +42,7 @@ phase7Router.post("/v1/admin/recycling/:id/process", async (req, res) => {
   const record = await RecyclingRecordModel.findById(req.params.id).lean();
   if (!record) return res.status(404).json({ error: { code: "NOT_FOUND", message: "Recycling record was not found." } });
   const result = await processRecyclingRecord(record.requestId, record._id);
-  await createNotification({ recipientId: result.operatorId, type: "RECYCLING_PROCESSED", message: "A recycling record was processed.", requestId: result.requestId });
+  await createNotification({ recipientId: result.operatorId, type: "RECYCLING_PROCESSED", message: "A recycling record was processed.", requestId: result.requestId, dedupeKey: `RECYCLING_PROCESSED:${result._id}` });
   res.json({ data: toApiValue(result) });
 });
 phase7Router.post(

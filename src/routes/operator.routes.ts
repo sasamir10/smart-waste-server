@@ -172,6 +172,7 @@ operatorRouter.post(
       type: "RECYCLING_PROCESSED",
       message: "A recycling record was processed.",
       requestId: result.requestId,
+      dedupeKey: `RECYCLING_PROCESSED:${result._id}`,
     });
     response.json({ data: toApiValue(result) });
   },

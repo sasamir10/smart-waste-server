@@ -23,23 +23,32 @@ export async function createNotification(input: {
     input.requestId !== undefined
       ? parseInput(objectIdInput, normalizeObjectIdInput(input.requestId))
       : undefined;
-  const query = requestId
-    ? {
-        recipientId,
-        type: input.type,
-        requestId,
-      }
-    : { recipientId, type: input.type, message: input.message };
-  if (!input.dedupeKey) {
-    await NotificationModel.updateOne(query, {
-      $setOnInsert: {
-        recipientId,
-        type: input.type,
-        message: input.message,
-        ...(requestId ? { requestId } : {}),
-        readAt: null,
+  const dedupeKey =
+    input.dedupeKey?.trim() ||
+    (requestId ? `${input.type}:${requestId}` : `${input.type}:${input.message}`);
+  const query = { recipientId, dedupeKey };
+
+  try {
+    await NotificationModel.updateOne(
+      query,
+      {
+        $setOnInsert: {
+          recipientId,
+          type: input.type,
+          message: input.message,
+          dedupeKey,
+          ...(requestId ? { requestId } : {}),
+          readAt: null,
+        },
       },
-    }, { upsert: true });
+      { upsert: true },
+    );
+  } catch (error) {
+    if (
+      !(error instanceof mongoose.mongo.MongoServerError && error.code === 11000)
+    ) {
+      throw error;
+    }
   }
   return NotificationModel.findOne(query).lean();
 }

@@ -114,6 +114,16 @@ customerRouter.post("/requests/:id/cancel", async (request, response) => {
     type: "REQUEST_CANCELLED",
     message: "Your collection request was cancelled.",
     requestId: getRequestId(request),
+    dedupeKey: `REQUEST_CANCELLED:${getRequestId(request)}`,
   });
+  if (result.operatorId) {
+    await createNotification({
+      recipientId: result.operatorId,
+      type: "REQUEST_CANCELLED",
+      message: "An assigned collection request was cancelled by the customer.",
+      requestId: getRequestId(request),
+      dedupeKey: `REQUEST_CANCELLED:${getRequestId(request)}:operator`,
+    });
+  }
   response.json({ data: toApiValue(result) });
 });

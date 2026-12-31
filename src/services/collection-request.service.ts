@@ -146,6 +146,16 @@ export function buildRequestDraft(
         "A selected category is unavailable.",
       );
     }
+    if (
+      entry.image &&
+      !entry.image.publicId.startsWith(`smart-waste/request_image/${customer.id}/`)
+    ) {
+      throw new BusinessError(
+        403,
+        "FORBIDDEN",
+        "You can only attach waste images uploaded for your own draft.",
+      );
+    }
     return {
       categoryId: category._id,
       categoryName: category.name,
