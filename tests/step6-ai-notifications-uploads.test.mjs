@@ -112,22 +112,66 @@ test("Gemini assistant enforces multi-turn validation, topic restriction, rate l
     (err) => err.status === 422 && err.code === "VALIDATION_ERROR",
   );
 
-  // Off-topic prompt is rejected
+  // Oversized single history entry (> 4000 chars) is rejected
   await assert.rejects(
-    askGemini(userId, { message: "Write a poem about football" }),
-    (err) => err.status === 422 && err.code === "TOPIC_RESTRICTED",
+    askGemini(userId, {
+      message: "How do I recycle plastic?",
+      history: [{ role: "model", text: "a".repeat(4001) }],
+    }),
+    (err) => err.status === 422 && err.code === "VALIDATION_ERROR",
   );
 
-  // Missing API key does not leak secrets and returns 503
+  // Oversized total history (> 12000 chars) is rejected
+  await assert.rejects(
+    askGemini(userId, {
+      message: "How do I recycle plastic?",
+      history: [
+        { role: "model", text: "a".repeat(4000) },
+        { role: "user", text: "b".repeat(1000) },
+        { role: "model", text: "c".repeat(4000) },
+        { role: "model", text: "d".repeat(3500) },
+      ],
+    }),
+    (err) => err.status === 422 && err.code === "VALIDATION_ERROR",
+  );
+
+  // Off-topic prompts (English and Bengali) are rejected
+  for (const unrelated of [
+    "Write a poem about football",
+    "আজকের আবহাওয়া কেমন?",
+  ]) {
+    await assert.rejects(
+      askGemini(userId, { message: unrelated }),
+      (err) => err.status === 422 && err.code === "TOPIC_RESTRICTED",
+    );
+  }
+
+  // Bengali plastic recycling and waste segregation questions pass topic validation
   const prevKey = env.GEMINI_API_KEY;
   env.GEMINI_API_KEY = undefined;
   try {
+    for (const bengaliQuestion of [
+      "প্লাস্টিকের বোতল রিসাইক্লিং করার আগে কীভাবে প্রস্তুত করতে হয়?",
+      "বাড়ির জৈব বর্জ্য ও অপচনশীল আবর্জনা ডাস্টবিনে কীভাবে রাখব?",
+    ]) {
+      await assert.rejects(
+        askGemini(userId, { message: bengaliQuestion }),
+        (err) =>
+          err.status === 503 && err.code === "ASSISTANT_UNAVAILABLE",
+      );
+    }
+
+    // Long (>1000 char) previous assistant response and multi-turn history pass validation
+    const longModelReply = "Clean and rinse bottles before recycling. ".repeat(40);
+    assert.ok(longModelReply.length > 1000 && longModelReply.length <= 4000);
     await assert.rejects(
       askGemini(userId, {
         message: "How should I sort plastic?",
         history: [
           { role: "user", text: "What goes in recycling?" },
-          { role: "model", text: "Clean plastic, paper, glass, and metal." },
+          { role: "model", text: longModelReply },
+          { role: "user", text: "What about caps?" },
+          { role: "model", text: "Keep caps on clean dry bottles." },
         ],
       }),
       (err) =>

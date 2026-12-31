@@ -1,6 +1,11 @@
 import "dotenv/config";
 import { z } from "zod";
 
+const optionalString = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  z.string().min(1).optional(),
+);
+
 const serverEnvironmentSchema = z
   .object({
     PORT: z.coerce.number().int().min(1).max(65535).default(5000),
@@ -22,11 +27,11 @@ const serverEnvironmentSchema = z
     SSLCOMMERZ_FAIL_URL: z.url().optional(),
     SSLCOMMERZ_CANCEL_URL: z.url().optional(),
     SSLCOMMERZ_IPN_URL: z.url().optional(),
-    GEMINI_API_KEY: z.string().min(1).optional(),
-    GEMINI_MODEL: z.string().min(1).optional(),
-    CLOUDINARY_CLOUD_NAME: z.string().min(1).optional(),
-    CLOUDINARY_API_KEY: z.string().min(1).optional(),
-    CLOUDINARY_API_SECRET: z.string().min(1).optional(),
+    GEMINI_API_KEY: optionalString,
+    GEMINI_MODEL: optionalString,
+    CLOUDINARY_CLOUD_NAME: optionalString,
+    CLOUDINARY_API_KEY: optionalString,
+    CLOUDINARY_API_SECRET: optionalString,
   })
   .refine(
     (value) =>

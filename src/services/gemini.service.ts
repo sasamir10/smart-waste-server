@@ -4,22 +4,36 @@ import { BusinessError } from "../errors/business-error.js";
 import { parseInput } from "../validators/master-data.js";
 import { GoogleGenAI } from "@google/genai";
 
+export const MAX_USER_MESSAGE_CHARS = 1000;
+export const MAX_HISTORY_TURNS = 10;
+export const MAX_HISTORY_ENTRY_CHARS = 4000;
+export const MAX_TOTAL_HISTORY_CHARS = 12_000;
+
 const historyEntrySchema = z
   .object({
     role: z.enum(["user", "model"]),
-    text: z.string().trim().min(1).max(1000),
+    text: z.string().trim().min(1).max(MAX_HISTORY_ENTRY_CHARS),
   })
   .strict();
 
 const inputSchema = z
   .object({
-    message: z.string().trim().min(3).max(1000),
-    history: z.array(historyEntrySchema).max(10).optional(),
+    message: z.string().trim().min(3).max(MAX_USER_MESSAGE_CHARS),
+    history: z
+      .array(historyEntrySchema)
+      .max(MAX_HISTORY_TURNS)
+      .refine(
+        (entries) =>
+          entries.reduce((sum, entry) => sum + entry.text.length, 0) <=
+          MAX_TOTAL_HISTORY_CHARS,
+        `Conversation history must not exceed ${MAX_TOTAL_HISTORY_CHARS} characters in total.`,
+      )
+      .optional(),
   })
   .strict();
 
 const allowed =
-  /waste|trash|garbage|recycl|compost|plastic|paper|metal|glass|ewaste|e-waste|organic|segregat|sort|bin|landfill|disposal|separation|reduce|reuse|biodegrad|household|pickup|eco/i;
+  /waste|trash|garbage|recycl|compost|plastic|paper|metal|glass|ewaste|e-waste|organic|segregat|sort|bin|landfill|disposal|separation|reduce|reuse|biodegrad|household|pickup|eco|বর্জ্য|আবর্জনা|ময়লা|ময়লা|উচ্ছিষ্ট|রিসাইক্ল|রিসাইকেল|রিসাইকল|পুনর্ব্যবহার|পুনঃব্যবহার|পুনঃচক্র|কম্পোস্ট|প্লাস্টিক|পলিথিন|কাগজ|কাঁচ|কাচ|ধাতু|লোহা|অ্যালুমিনিয়াম|বোতল|ই-বর্জ্য|পচনশীল|অপচনশীল|জৈব|ডাস্টবিন|পিকআপ|পরিবেশবান্ধব/i;
 const windows = new Map<string, { count: number; resetAt: number }>();
 const GEMINI_TIMEOUT_MS = 15_000;
 
