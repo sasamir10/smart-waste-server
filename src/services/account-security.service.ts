@@ -128,6 +128,17 @@ export async function setAccountPassword(
       body: { newPassword: input.newPassword },
       headers,
     });
+    const accounts = await authApi.listUserAccounts({ headers });
+    const hasPassword = accounts.some(
+      (account) => account.providerId === "credential",
+    );
+    if (!hasPassword) {
+      throw new BusinessError(
+        500,
+        "PASSWORD_SETUP_FAILED",
+        "Password credential could not be verified after setup.",
+      );
+    }
     return { hasPassword: true };
   } catch (error) {
     mapBetterAuthPasswordError(error);

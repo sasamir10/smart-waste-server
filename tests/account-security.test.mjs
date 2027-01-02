@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import test from "node:test";
-import { APIError } from "better-auth";
+import { APIError, betterAuth } from "better-auth";
+import { mongodbAdapter } from "@better-auth/mongo-adapter";
+import { ObjectId } from "mongodb";
 import { app } from "../dist/app.js";
 import {
   changeAccountPassword,
@@ -179,5 +181,101 @@ test("account security enforces session ownership and email verification", async
       changePassword: async () => ({}),
     }),
     (err) => err.status === 401 && err.code === "AUTHENTICATION_REQUIRED",
+  );
+});
+
+test("real Better Auth instance links credential account and authenticates existing Google user via email/password", async () => {
+  const uid = new ObjectId();
+  const userDoc = {
+    _id: uid,
+    email: "admin@gmail.com",
+    emailVerified: true,
+    name: "EcoLoop Admin",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+  const accDocs = [
+    {
+      _id: new ObjectId(),
+      userId: uid,
+      providerId: "google",
+      accountId: "google-sub-123",
+    },
+  ];
+  const sessionDocs = [];
+
+  const fakeCol = (name) => ({
+    findOne: async (q) => {
+      if (name === "user") return userDoc;
+      if (name === "account") {
+        return (
+          accDocs.find((a) => !q?.providerId || a.providerId === q.providerId) ??
+          null
+        );
+      }
+      return null;
+    },
+    find: () => {
+      const cursor = {
+        skip: () => cursor,
+        limit: () => cursor,
+        sort: () => cursor,
+        project: () => cursor,
+        toArray: async () =>
+          name === "user"
+            ? [userDoc]
+            : name === "account"
+              ? accDocs
+              : sessionDocs,
+      };
+      return cursor;
+    },
+    insertOne: async (doc) => {
+      const d = { _id: new ObjectId(), ...doc };
+      if (name === "account") accDocs.push(d);
+      if (name === "session") sessionDocs.push(d);
+      return { insertedId: d._id };
+    },
+    aggregate: () => ({
+      toArray: async () =>
+        name === "user"
+          ? [{ ...userDoc, account: accDocs }]
+          : name === "account"
+            ? accDocs
+            : sessionDocs,
+    }),
+  });
+
+  const auth = betterAuth({
+    secret: "test-secret-with-at-least-thirty-two-characters",
+    baseURL: "http://localhost:5000",
+    database: mongodbAdapter({ collection: fakeCol }),
+    emailAndPassword: { enabled: true },
+  });
+
+  const ctx = await auth.$context;
+  const passwordHash = await ctx.password.hash("EcoLoopAdmin1");
+  await ctx.internalAdapter.linkAccount({
+    userId: uid.toHexString(),
+    providerId: "credential",
+    accountId: uid.toHexString(),
+    password: passwordHash,
+  });
+
+  const signInRes = await auth.api.signInEmail({
+    body: { email: "admin@gmail.com", password: "EcoLoopAdmin1" },
+  });
+  assert.equal(signInRes.user.id, uid.toHexString());
+  assert.equal(signInRes.user.email, "admin@gmail.com");
+  assert.equal(
+    accDocs.some((a) => a.providerId === "google"),
+    true,
+  );
+  assert.equal(
+    accDocs.some(
+      (a) =>
+        a.providerId === "credential" && a.accountId === uid.toHexString(),
+    ),
+    true,
   );
 });
