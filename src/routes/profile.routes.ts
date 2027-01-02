@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { fromNodeHeaders } from "better-auth/node";
 import {
   authenticateIdentity,
   requireProfile,
@@ -6,6 +7,11 @@ import {
 import { UserProfileModel } from "../models/index.js";
 import { parseInput } from "../validators/master-data.js";
 import { customerProfileInput } from "../validators/profile.js";
+import {
+  changeAccountPassword,
+  getAccountSecurity,
+  setAccountPassword,
+} from "../services/account-security.service.js";
 import { getIdentity } from "./route-utils.js";
 
 export const profileRouter = Router();
@@ -110,3 +116,43 @@ profileRouter.patch("/", requireProfile, async (request, response) => {
     },
   });
 });
+
+profileRouter.get("/security", requireProfile, async (request, response) => {
+  const identity = getIdentity(request);
+  response.json({
+    data: await getAccountSecurity(
+      identity.identityId,
+      fromNodeHeaders(request.headers),
+    ),
+  });
+});
+
+profileRouter.post(
+  "/set-password",
+  requireProfile,
+  async (request, response) => {
+    const identity = getIdentity(request);
+    response.json({
+      data: await setAccountPassword(
+        identity.identityId,
+        fromNodeHeaders(request.headers),
+        request.body,
+      ),
+    });
+  },
+);
+
+profileRouter.post(
+  "/change-password",
+  requireProfile,
+  async (request, response) => {
+    const identity = getIdentity(request);
+    response.json({
+      data: await changeAccountPassword(
+        identity.identityId,
+        fromNodeHeaders(request.headers),
+        request.body,
+      ),
+    });
+  },
+);
